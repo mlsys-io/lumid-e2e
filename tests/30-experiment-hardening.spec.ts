@@ -60,13 +60,25 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 async function cancelQueued(ctx: APIRequestContext | undefined, app: string, loop: string) {
 	if (!ctx) return;
 	try {
-		const r = await ctx.post(`/api/v1/me/agents/${app}/workflows/${loop}/cancel`, { data: {} });
-		if (r.status() >= 300) console.warn(`cleanup: cancel ${app}/${loop} -> HTTP ${r.status()}`);
+		// The scheduler claims queued work asynchronously, so a unit can start
+		// AFTER one cancel (seen on prod 2026-11-28). Cancel until the app's queue
+		// shows nothing queued or running for this loop, for at most ~90 s.
+		for (let i = 0; i < 6; i++) {
+			const r = await ctx.post(`/api/v1/me/agents/${app}/workflows/${loop}/cancel`, { data: {} });
+			if (r.status() >= 300) console.warn(`cleanup: cancel ${app}/${loop} -> HTTP ${r.status()}`);
+			await new Promise((res) => setTimeout(res, 15_000));
+			const q = await ctx.get(`/api/v1/me/apps/${app}/queue`);
+			const reqs: any[] = (await q.json().catch(() => ({})))?.data?.progress?.requests ?? [];
+			const live = reqs.filter((x) => x.loop === loop || x.loop === undefined)
+				.filter((x) => x.state === "queued" || x.state === "running");
+			if (!live.length) break;
+		}
 	} catch (e) {
 		console.warn(`cleanup: cancel ${app}/${loop} failed: ${(e as Error).message}`);
 	}
 }
 test.afterAll(async () => {
+	test.setTimeout(240_000); // the cleanup below waits for the queue to drain
 	await cancelQueued(owner, CONSULTANT, "interview");
 	await owner?.dispose(); await anon?.dispose();
 });
