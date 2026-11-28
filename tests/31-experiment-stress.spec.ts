@@ -4,8 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 // Stress: concurrency, idempotency, back-pressure and abuse resistance on the
-// dispatch path. Negative/duplicate cases are used deliberately so this costs
-// no model spend — every request below is refused or deduped before a cycle.
+// dispatch path. Negative/duplicate cases are used deliberately, but NOT every
+// request is refused: odd-but-valid payloads (a huge arm name, nested config) are
+// accepted with 202 and would run as real interviews. afterAll cancels them.
 
 function ownerToken(): string {
 	// Owner PAT from the dev box. CI writes no ~/.lumid/admin.pat, so without
@@ -23,7 +24,25 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 		baseURL, extraHTTPHeaders: { Authorization: `Bearer ${ownerToken()}` }, timeout: 60_000,
 	});
 });
-test.afterAll(async () => { await owner?.dispose(); });
+// The enqueue tests are ACCEPTED (202) and so really run: an mbb-consultant
+// interview on admin answers with real pooled Claude. Nothing ever cleaned them up,
+// and 931 such units had run on prod by 2026-11-28. Cancel what this file queued
+// (Cancel stops queued AND running units since scheduler v0.4.137). Best-effort:
+// a cleanup failure is logged, never a test failure. It cancels admin's interview
+// queue for this app, which only these specs feed.
+async function cancelQueued(ctx: APIRequestContext | undefined, app: string, loop: string) {
+	if (!ctx) return;
+	try {
+		const r = await ctx.post(`/api/v1/me/agents/${app}/workflows/${loop}/cancel`, { data: {} });
+		if (r.status() >= 300) console.warn(`cleanup: cancel ${app}/${loop} -> HTTP ${r.status()}`);
+	} catch (e) {
+		console.warn(`cleanup: cancel ${app}/${loop} failed: ${(e as Error).message}`);
+	}
+}
+test.afterAll(async () => {
+	await cancelQueued(owner, APP, LOOP);
+	await owner?.dispose();
+});
 
 test.describe("@stress dispatch path", () => {
 	test.setTimeout(180_000);

@@ -51,7 +51,25 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 		{ data: { variants: [{ arm: "x" }], experiment_id: "no_such_experiment_e2e" } });
 	badExpIntent = (await r2.json()).data?.intent_id ?? "";
 });
-test.afterAll(async () => { await owner?.dispose(); await anon?.dispose(); });
+// The enqueue tests are ACCEPTED (202) and so really run: an mbb-consultant
+// interview on admin answers with real pooled Claude. Nothing ever cleaned them up,
+// and 931 such units had run on prod by 2026-11-28. Cancel what this file queued
+// (Cancel stops queued AND running units since scheduler v0.4.137). Best-effort:
+// a cleanup failure is logged, never a test failure. It cancels admin's interview
+// queue for this app, which only these specs feed.
+async function cancelQueued(ctx: APIRequestContext | undefined, app: string, loop: string) {
+	if (!ctx) return;
+	try {
+		const r = await ctx.post(`/api/v1/me/agents/${app}/workflows/${loop}/cancel`, { data: {} });
+		if (r.status() >= 300) console.warn(`cleanup: cancel ${app}/${loop} -> HTTP ${r.status()}`);
+	} catch (e) {
+		console.warn(`cleanup: cancel ${app}/${loop} failed: ${(e as Error).message}`);
+	}
+}
+test.afterAll(async () => {
+	await cancelQueued(owner, CONSULTANT, "interview");
+	await owner?.dispose(); await anon?.dispose();
+});
 
 // Intent polls get 210s, not 90s. The queue's measured p95 is ~68s on an idle
 // fleet, and this file runs alongside a stress spec that deliberately floods

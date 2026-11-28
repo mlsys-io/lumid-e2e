@@ -38,7 +38,24 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 		timeout: 180_000,
 	});
 });
-test.afterAll(async () => { await owner?.dispose(); });
+// The dispatch tests really queue work: dispatch_experiment_arm on
+// judge_panel_parity queues an mbb-consultant case_eval on admin, a batch of
+// Claude-analyst answers. Nothing cancelled it, so every run of this file left one
+// behind (found running on prod 2026-11-28). Cancel what the chat queued
+// (Cancel stops queued AND running units since scheduler v0.4.137); best-effort.
+async function cancelQueued(app: string, loop: string) {
+	if (!owner) return;
+	try {
+		const r = await owner.post(`/api/v1/me/agents/${app}/workflows/${loop}/cancel`, { data: {} });
+		if (r.status() >= 300) console.warn(`cleanup: cancel ${app}/${loop} -> HTTP ${r.status()}`);
+	} catch (e) {
+		console.warn(`cleanup: cancel ${app}/${loop} failed: ${(e as Error).message}`);
+	}
+}
+test.afterAll(async () => {
+	for (const loop of ["case_eval", "interview"]) await cancelQueued("mbb-consultant", loop);
+	await owner?.dispose();
+});
 
 async function ask(content: string, model?: string) {
 	const res = await owner.post(CHAT, {
