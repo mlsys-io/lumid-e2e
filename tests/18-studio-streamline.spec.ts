@@ -4,8 +4,8 @@
 //
 //   1. Sidebar shape (claude.ai layout): Data · Library · Scheduled;
 //      /studio itself is the AI chat (greeting + composer card).
-//   2. /studio/apps/all is a light index (clickable rows), not a stat-chip
-//      dashboard. (/studio/apps is the workspace now, not the index.)
+//   2. /studio/apps/all (the removed app index) redirects to Activity; New app
+//      is the + on the sidebar's Your Apps heading.
 //   3. /me/skills returns the inventory with used_by inversion.
 //   4. /me/experiments aggregates cross-app with `app` annotated.
 //   5. Opening an app row lands in that app's workspace (/studio/apps/:app).
@@ -53,25 +53,16 @@ test.describe("18 — studio streamline", () => {
 	});
 
 	// The index moved out from under /studio/apps. That path is now
-	// StudioWorkspace (one featured app · details · docked chat) and it
-	// replaces itself with /studio/apps/<app> on mount, so the flat list never
-	// renders there — it is /studio/apps/all now. The title moved with it:
-	// AppsHome renders IndexList title="Agents" after the Phase 4 app→agent
-	// rename, so "Apps" matches no heading anywhere.
-	test("the agent index is a light list whose rows open the app", async ({ page }) => {
+	// "My apps & runs" (/studio/apps/all, the flat app index) was REMOVED 2026-11-29 (lumid-auth-ui #401): it
+	// repeated the sidebar's Your Apps list and Activity. The address stays alive as a redirect to Activity, and
+	// "New app" moved to a + on the sidebar's Your Apps heading.
+	test("the old app index redirects to Activity; + New app is in the sidebar", async ({ page }) => {
 		const errors = watchConsole(page);
 		await gotoRedirect(page, "/studio/apps/all");
-		// Serif page title, not a stat-chip hero.
-		await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible({ timeout: 15_000 });
-		// A row used to fire the grounded ask and land you on /studio. IndexRow
-		// grew a `navTo` that apps set, so the PRIMARY click now opens the app's
-		// own workspace and the grounded ask demoted to the hover-only "ask"
-		// affordance on the row. Same rows, different destination.
-		const row = page.getByRole("button").filter({ hasText: /healthy|failing|running|idle/ }).first();
-		if (await row.count()) {
-			await row.click();
-			await expect(page).toHaveURL(/\/studio\/apps\/(?!all(\?|$))[^/]+/, { timeout: 10_000 });
-		}
+		await expect(page).toHaveURL(/\/studio\/runs/, { timeout: 15_000 });
+		await expect(page.getByRole("heading", { name: "Activity" }).first()).toBeVisible({ timeout: 15_000 });
+		await page.getByRole("link", { name: "New app" }).first().click();
+		await expect(page).toHaveURL(/\/studio\/apps\/new/, { timeout: 10_000 });
 		expect(errors(), `console errors:\n${errors().join("\n")}`).toEqual([]);
 	});
 

@@ -38,19 +38,12 @@ test.describe("17 — templates + cost + inbox polish (G1/G2/G3)", () => {
 		}
 	});
 
-	test("the agent index surfaces a starter grid", async ({ page }) => {
-		// There is no "+ New workflow" button to click any more. The templates
-		// left the composer modal entirely and became QuickStarters, rendered
-		// permanently on the agent index — as the footer launcher for a returning
-		// user, as the hero for a fresh one. Both mount the same component, so
-		// the grid is on the page without opening anything. /studio/apps is the
-		// workspace now (it self-redirects to /studio/apps/<app>), so the index
-		// is /studio/apps/all.
-		await gotoRedirect(page, "/studio/apps/all");
+	test("the New app page surfaces the starter grid", async ({ page }) => {
+		// The starters (QuickStarters) lived on the app index at /studio/apps/all until 2026-11-29, when that page was
+		// removed (lumid-auth-ui #401); they sit under the New app form now.
+		await gotoRedirect(page, "/studio/apps/new");
+		await expect(page.getByText(/Or start from a ready-made app/i)).toBeVisible({ timeout: 10_000 });
 
-		// "Start with a template" is gone as a label; the launcher heading is
-		// "Set up a new agent" (or "Start with a starter" on the fresh-user hero).
-		await expect(page.getByText(/Set up a new agent|Start with a starter/i)).toBeVisible({ timeout: 10_000 });
 		// The two named starters survived the move verbatim — QuickStarters shows
 		// STARTERS.slice(0, 3), and both of these are in it. They render even when
 		// Google is unconnected; only the subtitle swaps for "Connect Google to
@@ -106,6 +99,7 @@ test.describe("17 — templates + cost + inbox polish (G1/G2/G3)", () => {
 		// openComposer sends users to the dead URL); when that lands, add a test
 		// that clicks the button rather than one that asserts the old URL.
 		const errors = watchConsole(page);
+		// /studio/apps/all redirects to Activity with the query kept, and Activity hosts the composer (#401).
 		await gotoRedirect(page, "/studio/apps/all?compose=1");
 		await expect(
 			page.getByRole("heading", { name: /New workflow|Set up a new agent/i }).first(),
