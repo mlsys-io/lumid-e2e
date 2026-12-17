@@ -23,3 +23,8 @@ render-out/
 
 # Persona journey output (JSON + screenshots)
 results/
+
+# cc gate reports (generated)
+cc/reports/*.md
+__pycache__/
+.pytest_cache/
