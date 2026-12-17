@@ -4,7 +4,9 @@ import { APP, git, loginAsE2eUser, requireLive } from "../fixtures/cc-session";
 // Gate 4 (G): with Studio open on the app, a `git push` from the driver updates the app's git badge and
 // view within 3 s, with NO reload. Contract: xpcloud -> identity events -> SSE `app_git` (CLAUDE-CODE.md s8).
 // Assumed UI hooks (owned by the G/E UI streams; adjust here if they differ):
-//   [data-testid="app-git-badge"] carries data-sha (full head sha) and the short sha as text.
+//   [data-testid="app-git-badge"] carries data-sha (full head sha) and the short sha as text. It is absent until
+//   the first app_git event of the session (then it appears with the pushed sha); the app header also
+//   renders it in the top status strip, hence .first().
 
 const BUDGET_MS = 3000;
 
@@ -14,9 +16,11 @@ test.describe("claude-code G: live git badge", () => {
 	test("badge shows a pushed commit within 3 s, no reload", async ({ page }) => {
 		await loginAsE2eUser(page);
 		await page.goto(`/studio/apps/${APP}`);
-		const badge = page.getByTestId("app-git-badge");
-		await expect(badge).toBeVisible();
-		const before = await badge.getAttribute("data-sha");
+		// The UI draws the badge only once a push has been SEEN on the runs stream (no contract call returns the
+		// head on load), so a freshly opened page has none yet; the first push makes it appear.
+		const badge = page.getByTestId("app-git-badge").first();
+		await expect(page.getByTestId("claude-code-button").first()).toBeVisible();
+		const before = (await badge.count()) ? await badge.getAttribute("data-sha") : null;
 
 		let navigations = 0;
 		page.on("framenavigated", (f) => { if (f === page.mainFrame()) navigations++; });
