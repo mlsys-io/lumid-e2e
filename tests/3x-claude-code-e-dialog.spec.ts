@@ -17,7 +17,9 @@ test.describe("claude-code E: button + command blocks", () => {
 		await loginAsE2eUser(page);
 		const runPath = process.env.CC_E2E_RUN_PATH || `/studio/apps/${APP}/w/screen`;
 		await page.goto(runPath);
-		await page.getByTestId("claude-code-button").first().click();
+		// the app's git badge carries its own button and comes first; a run page's is labelled
+		const runBtn = page.getByTestId("claude-code-button").and(page.getByLabel(/this run in Claude Code/i));
+		await (process.env.CC_E2E_RUN_PATH ? runBtn.first() : page.getByTestId("claude-code-button").first()).click();
 		const dlg = page.getByRole("dialog");
 		await expect(dlg).toBeVisible();
 		await expect(dlg.getByTestId("cc-command-block").first()).toBeVisible({ timeout: 15_000 });
