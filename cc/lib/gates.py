@@ -338,11 +338,24 @@ def gate7(c: Ctx) -> None:
     if c.mode == "live":
         def resume():
             from .claude_driver import run_claude
+            import re, shutil
             sid = state["resume"].split()[-1]
-            s, raw, secs = run_claude("Reply with the single word READY.", c.mcp_config, c.clone, c.genv(),
-                                      extra_args=["--resume", sid], timeout=180)
-            sj.assert_session_ok(s)
-            sj.assert_text_contains(s, "READY")
+            # The import line wrote the transcript under the driver's isolated HOME (git only is isolated);
+            # claude runs with the real HOME for its login, so place the one file there for the run.
+            enc = re.sub(r"[^A-Za-z0-9]", "-", str(c.clone))
+            src = Path(c.genv()["HOME"]) / ".claude" / "projects" / enc / f"{sid}.jsonl"
+            if not src.exists():
+                raise StepFail(f"the import line left no transcript at {src}")
+            dst = Path(os.environ["HOME"]) / ".claude" / "projects" / enc / f"{sid}.jsonl"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            try:
+                s, raw, secs = run_claude("Reply with the single word READY.", c.mcp_config, c.clone, c.genv(),
+                                          extra_args=["--resume", sid], timeout=180)
+                sj.assert_session_ok(s)
+                sj.assert_text_contains(s, "READY")
+            finally:
+                shutil.rmtree(dst.parent, ignore_errors=True)
             return ("resumed", raw[-300:])
         c.step("claude --resume <session_id> continues the chat session", resume)
     else:
