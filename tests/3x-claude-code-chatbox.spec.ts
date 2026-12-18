@@ -34,6 +34,8 @@ test.describe("claude-code chatbox: Continue in terminal", () => {
 		await expect(dlg).toBeVisible();
 		// collapsed when the account already has a Claude Code token; the object block is what we need
 		await expect(dlg.getByTestId("cc-command-block").first()).toBeVisible({ timeout: 15_000 });
+		// the session id is saved a moment after the branch is pushed; the dialog asks again, so wait for the line
+		await expect(dlg, "claude --resume line (the chat's session id)").toContainText(/claude --resume [0-9a-f-]{8,}/, { timeout: 30_000 });
 		const blocks = await dlg.getByTestId("cc-command-block").allInnerTexts();
 		const joined = blocks.join("\n");
 		const br = joined.match(/git switch (cc\/[A-Za-z0-9_-]+)/);
