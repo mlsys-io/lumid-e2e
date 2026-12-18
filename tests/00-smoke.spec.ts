@@ -198,7 +198,4 @@ test("@smoke FlowMesh is reachable via lum.id/fm", async ({ request }) => {
 	expect(res.status()).toBeLessThan(500);
 });
 
-test("@smoke lumid.market / responds", async ({ request }) => {
-	const res = await request.get("https://lumid.market/");
-	expect(res.status()).toBeLessThan(500);
-});
+// lumid.market was retired (no DNS since 2026-12); its smoke test went with it.

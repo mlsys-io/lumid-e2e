@@ -21,6 +21,10 @@ import { join } from "node:path";
 //   * a verdict claimed below min_samples.
 
 const CONSULTANT = "mbb-consultant";
+// The experiment these specs are about. The list grows (harness_r1, analyst_local_gpu came later),
+// so never take the first row.
+const PARITY = "judge_panel_parity";
+const parityOf = (body: any) => (body.data?.experiments ?? []).find((e: any) => e.id === PARITY);
 const QUANT = "quant-research";
 
 function ownerToken(): string {
@@ -128,14 +132,14 @@ test.describe("@experiments viewing + analysis (as the data owner)", () => {
 	test("measured results cross the volume boundary to the API", async () => {
 		const r = await owner.get(`/api/v1/me/apps/${CONSULTANT}/experiments`);
 		expect(r.ok()).toBeTruthy();
-		const exp = ((await r.json()).data?.experiments ?? [])[0];
+		const exp = parityOf(await r.json());
+		expect(exp, "judge_panel_parity should be listed").toBeTruthy();
 		expect(exp.n_results, "results never reached the panel's API").toBeGreaterThan(0);
 		expect(Object.keys(exp.variants ?? {}).length).toBeGreaterThan(0);
 	});
 
 	test("declared arms are exposed alongside observed ones", async () => {
-		const exp = ((await (await owner.get(`/api/v1/me/apps/${CONSULTANT}/experiments`)).json())
-			.data?.experiments ?? [])[0];
+		const exp = parityOf(await (await owner.get(`/api/v1/me/apps/${CONSULTANT}/experiments`)).json());
 		const arms = (exp.arms ?? []).map((a: any) => a.id).sort();
 		// Before identity emitted `arms`, only arms already OBSERVED could show —
 		// a never-run arm was invisible and nothing could offer to run it.
@@ -143,8 +147,7 @@ test.describe("@experiments viewing + analysis (as the data owner)", () => {
 	});
 
 	test("the instrument guard reports, and does not fingerprint the treatment", async () => {
-		const exp = ((await (await owner.get(`/api/v1/me/apps/${CONSULTANT}/experiments`)).json())
-			.data?.experiments ?? [])[0];
+		const exp = parityOf(await (await owner.get(`/api/v1/me/apps/${CONSULTANT}/experiments`)).json());
 		expect(typeof exp.comparable).toBe("boolean");
 		// The panel is the TREATMENT here; guarding on it would block the
 		// comparison forever. The instrument is the analyst.
@@ -152,8 +155,7 @@ test.describe("@experiments viewing + analysis (as the data owner)", () => {
 	});
 
 	test("a verdict is withheld below min_samples", async () => {
-		const exp = ((await (await owner.get(`/api/v1/me/apps/${CONSULTANT}/experiments`)).json())
-			.data?.experiments ?? [])[0];
+		const exp = parityOf(await (await owner.get(`/api/v1/me/apps/${CONSULTANT}/experiments`)).json());
 		if ((exp.n_results ?? 0) < (exp.min_samples ?? 20)) {
 			expect(exp.criteria_met).toBeFalsy();
 			// The reason may be min_samples OR the instrument guard — both are
