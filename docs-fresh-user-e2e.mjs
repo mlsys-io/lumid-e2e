@@ -41,8 +41,9 @@ const note = (s) => console.log(`\n${s}`);
 // `md` matters: after the consolidation three slugs share workflows.md and
 // four share lumilake-flowmesh.md, so a broken alias shows up as the SAME
 // page failing under a different name rather than as a missing file.
+// first-run is not here: it lives inside the Quant Research app now, so a plain user without the
+// app sees only a pointer to it (src/lib/app-docs.ts).
 const VISIBLE = [
-  { slug: "first-run", md: "first-run.md" },
   { slug: "workflows", md: "workflows.md" },
   { slug: "coding", md: "coding.md" },
   { slug: "lqt-strategies", md: "lqt-strategies.md" },
@@ -54,6 +55,8 @@ const VISIBLE = [
 // Retired slugs kept as aliases. These are the ones with links already in the
 // wild — including inside our own markdown — so a dead alias is a dead link
 // for everyone who bookmarked the pre-consolidation page.
+// Docs that live inside an app now: a user without the app gets a short pointer to it, not the page.
+const APP_DOCS = ["mbb-consultant"];
 const ALIASES = ["experiments", "workflow-editor", "mbb-consultant", "deepseek", "trading-api"];
 // Admin+ docs. A plain user must be turned away, and must not be shown the card.
 const ADMIN_ONLY = ["compute", "operations", "plugin-image-cd", "claude",
@@ -138,7 +141,7 @@ note("PLAIN USER (non-admin) — the docs index");
   const cards = await page.locator("main a[href^='/studio/docs/']").count();
   console.log(`      cards on the index: ${cards}`);
   check("index: the consolidated set is present",
-    ["Quant Research Onboarding", "Workflows and studies"].every((t) => txt.includes(t)),
+    ["Workflows and experiments"].every((t) => txt.includes(t)),
     txt.slice(0, 200));
   await page.close();
 }
@@ -186,7 +189,7 @@ for (const slug of ALIASES) {
   await page.waitForTimeout(3000);
   const txt = await mainText(page);
   check(`alias ${slug}: still resolves`,
-    txt.length > 500 && !NOT_A_DOC.test(txt),
+    (txt.length > 500 || (APP_DOCS.includes(slug) && txt.length > 100)) && !NOT_A_DOC.test(txt),
     NOT_A_DOC.test(txt) ? "Unknown doc — a link in the wild is now dead" : `len=${txt.length}`);
   await page.close();
 }
