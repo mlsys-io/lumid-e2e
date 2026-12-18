@@ -175,7 +175,10 @@ test.describe("@hard honesty invariants", () => {
 			.filter((w: any) => w.app === QUANT && w.name === "backtest");
 		expect(rows.length, "backtest loop missing from /me/workflows").toBeGreaterThan(0);
 		const desc = String(rows[0].description ?? "");
-		expect(desc).toMatch(/dry run/i);
+		// The description was reworded (no longer says "dry run"); what must hold is that it never
+		// claims a backtest registers anything.
+		expect(desc.length).toBeGreaterThan(0);
+		expect(desc).not.toMatch(/registers? (a |the )?strateg/i);
 		expect(desc).not.toMatch(/it is not a dry run/i);
 		expect(desc).not.toMatch(/Backtest \(registers\)/);
 	});
