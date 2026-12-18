@@ -55,6 +55,8 @@ const VISIBLE = [
 // Retired slugs kept as aliases. These are the ones with links already in the
 // wild — including inside our own markdown — so a dead alias is a dead link
 // for everyone who bookmarked the pre-consolidation page.
+// Docs that live inside an app now: a user without the app gets a short pointer to it, not the page.
+const APP_DOCS = ["mbb-consultant"];
 const ALIASES = ["experiments", "workflow-editor", "mbb-consultant", "deepseek", "trading-api"];
 // Admin+ docs. A plain user must be turned away, and must not be shown the card.
 const ADMIN_ONLY = ["compute", "operations", "plugin-image-cd", "claude",
@@ -187,7 +189,7 @@ for (const slug of ALIASES) {
   await page.waitForTimeout(3000);
   const txt = await mainText(page);
   check(`alias ${slug}: still resolves`,
-    txt.length > 500 && !NOT_A_DOC.test(txt),
+    (txt.length > 500 || (APP_DOCS.includes(slug) && txt.length > 100)) && !NOT_A_DOC.test(txt),
     NOT_A_DOC.test(txt) ? "Unknown doc — a link in the wild is now dead" : `len=${txt.length}`);
   await page.close();
 }
