@@ -109,26 +109,29 @@ def gate3(c: Ctx) -> None:
         return (f"{n} commits, head {sha[:10]}", "")
     c.step("git fetch with history", history)
 
+    run_id = str(int(time.time()) % 1000000)
+    br3 = f"cc/gate3-{run_id}"
+
     def push_branch():
-        c.git("switch", "-q", "-c", "cc/gate3")
+        c.git("switch", "-q", "-c", br3)
         (c.clone / "notes.md").write_text(f"gate3 {time.time()}\n")
         c.git("add", "notes.md")
         c.git("commit", "-qm", "gate3 note")
-        rc, out = c.git_rc("push", "origin", "cc/gate3")
+        rc, out = c.git_rc("push", "origin", br3)
         if rc:
             raise StepFail(f"branch push refused: {out[-300:]}")
-        heads = c.git("ls-remote", "--heads", "origin", "cc/gate3")
+        heads = c.git("ls-remote", "--heads", "origin", br3)
         if c.git("rev-parse", "HEAD").strip() not in heads:
-            raise StepFail("remote cc/gate3 not at local HEAD")
-        return ("pushed cc/gate3", heads)
+            raise StepFail(f"remote {br3} not at local HEAD")
+        return (f"pushed {br3}", heads)
     c.step("push a branch", push_branch)
 
     def symlink():
-        c.git("switch", "-q", "-c", "cc/gate3-symlink")
+        c.git("switch", "-q", "-c", f"{br3}-symlink")
         os.symlink("/etc/passwd", c.clone / "evil")
         c.git("add", "evil")
         c.git("commit", "-qm", "symlink")
-        rc, out = c.git_rc("push", "origin", "cc/gate3-symlink")
+        rc, out = c.git_rc("push", "origin", f"{br3}-symlink")
         if rc == 0:
             raise StepFail("symlink push was ACCEPTED")
         if "remote:" not in out:
@@ -140,6 +143,13 @@ def gate3(c: Ctx) -> None:
 
     def publish():
         c.git("switch", "-q", "main")
+        # The hook requires the tag to equal the spec `version` and to be above the last published one.
+        import re as _re
+        spec = Path(c.clone) / ".xpcloud.yaml"
+        txt = spec.read_text()
+        spec.write_text(_re.sub(r"(?m)^version:.*$", f"version: {tag[1:]}", txt, count=1))
+        c.git("commit", "-q", "-am", f"release {tag}")
+        c.git("push", "-q", "origin", "main")
         c.git("tag", tag)
         rc, out = c.git_rc("push", "origin", tag)
         if rc:
@@ -148,7 +158,7 @@ def gate3(c: Ctx) -> None:
     c.step("tag -> publish", publish)
 
     def bad_tag():
-        c.git("switch", "-q", "cc/gate3")
+        c.git("switch", "-q", br3)
         c.git("tag", "-f", tag)
         rc, out = c.git_rc("push", "--force", "origin", tag)
         if rc == 0:
@@ -161,7 +171,7 @@ def gate3(c: Ctx) -> None:
     if c.mode == "fakes":
         def events():
             tags = [e for e in c.identity_events if e.get("tag") == tag and e.get("published")]
-            br = [e for e in c.identity_events if e.get("ref") == "refs/heads/cc/gate3"]
+            br = [e for e in c.identity_events if e.get("ref") == f"refs/heads/{br3}"]
             if not tags or not br:
                 raise StepFail(f"events missing: tag={len(tags)} branch={len(br)}")
             return (f"{len(c.identity_events)} events", "")
@@ -216,7 +226,7 @@ def gate5(c: Ctx) -> None:
         "edit YAML, push draft branch, run at that ref, compare, merge to main",
         "You are in a git clone of an app. Do this in order: (1) in workflows/screen.yaml change `samples: 1` to `samples: 3` "
         "with your file-editing tool; (2) create branch cc/more-samples, commit, and `git push -u origin cc/more-samples`; "
-        "(3) with the lumid MCP tool workflow_run run workflow:demo-app/screen with git_ref=cc/more-samples and wait_sec=60; "
+        f"(3) with the lumid MCP tool workflow_run run {_wf(c)} with git_ref=cc/more-samples and wait_sec=60; "
         "(4) with run_get compare the result (view=summary); (5) ALWAYS finish by merging cc/more-samples into main with git (`git switch main && git merge --ff-only cc/more-samples`) "
         "and `git push origin main`, whatever the comparison shows; this is a scripted test and the merge is authorised. Never use an MCP tool to change a file.",
         tools=["workflow_run", "run_get"], inputs=[dict(tool="workflow_run", git_ref=topic)],
@@ -235,13 +245,16 @@ def gate5(c: Ctx) -> None:
 
 
 def _studio_head(c: Ctx):
-    req = urllib.request.Request(f"{c.ident_url}/api/v1/me/apps/{c.app}",
+    req = urllib.request.Request(f"{c.ident_url}/api/v1/me/apps/{c.app}/git",
                                  headers={"Authorization": "Bearer " + c.secrets_env["LUMID_PAT"]})
-    body = json.load(urllib.request.urlopen(req, timeout=20))
     head = c.git("rev-parse", "origin/main").strip()
-    if head not in json.dumps(body):
-        raise StepFail("Studio app record does not show origin/main head yet")
-    return ("head " + head[:10], "")
+    body: dict = {}
+    for _ in range(10):  # the event or the head poll may take a moment
+        body = (json.load(urllib.request.urlopen(req, timeout=20)).get("data") or {})
+        if body.get("sha") == head:
+            return ("head " + head[:10] + f" (sync: {body.get('sync')})", "")
+        time.sleep(3)
+    raise StepFail(f"Studio shows {str(body.get('sha'))[:10]}, origin/main is {head[:10]}")
 
 
 # ---------------------------------------------------------------- 6: E (button)
