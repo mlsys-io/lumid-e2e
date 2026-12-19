@@ -12,11 +12,11 @@ Write for an undergraduate: plain words, sentences of 20 words or fewer, no inte
 - `.xpcloud.yaml`: the header (data, services, the graders under `modules:`, pages). Edit this dotted file, never `xpcloud.yaml`.
 - `workflows/<id>.yaml`: one workflow each. The four examples are chains of four stages:
   `observe` → `hypothesize` → `act` (Python stages in `commands/<example>_*.py`) → `analyze` (a `{module: …}` measurement).
-- `experiments/<id>.yaml`: chapter 4's experiments.
+- `experiments/<id>.yaml`: the last chapter's experiments (Improve it with AI).
 - `guide/lumid-101.yaml`: the guide Studio's rail and `/mcp__lumid__tutorial` walk. `tests/test_guide.py` holds it to its contract.
 - `ui/*.md`: the app's pages. HTML comments show as text there; do not use them.
 - `data/frontiercs/`: the polar_express task, shipped unchanged (CC BY 4.0). The casebook is a mounted dataset (`data/seed/`).
-- `gpu/chem-sim/`: the recipe for example 4's simulator image (the operator builds and pushes it).
+- `gpu/chem-sim/`: the recipe for the chemistry example's simulator image (the operator builds and pushes it).
 
 ## Rules the code depends on
 - Stages share the run's work folder (`_stage.work`); bulky things go there, and stages hand on short values.

@@ -6,9 +6,9 @@ Every failure says in words what happened, on the run page. These are the common
 |---|---|---|
 | "lum.id could not give this run a sandbox: … already have 3 running" | you hit your sandbox limit | wait for a run to end, then run again |
 | "… budget … used up" | today's sandbox or model budget is spent | try tomorrow, or ask for a higher limit |
-| "no GPU sandbox was available … scoring with the free model instead" | the GPU pool was busy (example 3) | the run still finishes; run again later for the GPU path |
-| "the chemistry simulator image is not published yet" | example 4's GPU image is not live | skip example 4 for now |
-| a score of 0 in example 2 | the agent's patch failed the evaluator | read the why; the free models often do this, Claude usually does better |
+| "no GPU sandbox was available … scoring with the free model instead" | the GPU pool was busy (the trading example) | the run still finishes; run again later for the GPU path |
+| "the chemistry simulator image is not published yet" | the chemistry example's GPU image is not live | skip the chemistry example for now |
+| a score of 0 in the coding example | the agent's patch failed the evaluator | read the why; the free models often do this, Claude usually does better |
 | "tweet collection stopped on …" | you chose `market_day: latest`, and FinData's tweet feed paused | use the default fixed dates (`tweets_from`, `tweets_to`) instead |
 | "the tweets would know the outcome" | the market day you named is not after the tweets | name a later `market_day`, or leave it on auto |
 | "Run the whole workflow, not this stage alone" | a stage was run by itself | press Run on the workflow, not on one box |

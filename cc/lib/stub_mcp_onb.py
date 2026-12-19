@@ -494,7 +494,7 @@ If every step is done, congratulate me, suggest /mcp__lumid__status, and stop.
 2. Take the current step only. Say its `say` text in plain words; if it has `show`, tell me where to look in Studio.
    Before the first step that clones or pushes git: app_get ref=app:{app} view=git. If is_owner is false, \
 say I need my own copy to push to, and offer app_fork ref=app:{app}; make it only after I agree.
-3. If its `done_when` (step 4) already holds, skip to step 5: do not run anything. \
+3. If its `done_when` is cc_token_exists, it already holds: skip to step 5 and run nothing. \
 Otherwise do its `cli` line. A Lumid tool call (`<tool> key=value ...`): make that call and sum up the result in a few lines. \
 A shell or git command: show it and ask me before you run it.
 4. Check its `done_when` before ticking it:

@@ -641,6 +641,21 @@ def onb5(c: OnbCtx) -> None:
         native="Read Edit Write Bash(git:*)", after=third, timeout=600)
 
     c.step("you reviewed it: 'iterate' ticked (via ui)", lambda: c.set_progress(c.steps_before("run-experiment")))
+
+    def ran_in_studio():
+        # The guide's step is "Open Experiments and run evolve_case". Without this the stub's verdict covers two
+        # versions while main has three, and a real claude rightly refused to tick (12-19).
+        if c.mode != "fakes":
+            return ("live: the experiment's own runs decide", "")
+        third = _versions_on_main(c, "experiments/evolve_case.yaml")[-1]
+        st = json.loads(c.state_file.read_text())
+        e = st["experiments"]["evolve_case"]
+        e["versions"] = [v for v in e["versions"] if v["id"] != third] + [{"id": third, "n": 3, "mean": 74}]
+        e["verdict"] = (f"structured leads: 78 against {third} 74 and current 64, 3 runs each; "
+                        f"the gap over current is bigger than the noise, over {third} it is not")
+        c.state_file.write_text(json.dumps(st, indent=1))
+        return (f"evolve_case now has runs of {[v['id'] for v in e['versions']]}", "")
+    c.step("you ran evolve_case in Studio: every version on main has runs", ran_in_studio)
     c.claude_step("tutorial: the experiment's verdict is read and the step ticks", c.tutorial(),
                   tools=["guide_get", "experiment_get", "guide_define"], forbid=_FILE_WRITES,
                   text=[r"(?i)structured"] if c.mode == "fakes" else [r"(?i)verdict|leads|noise|version"],
