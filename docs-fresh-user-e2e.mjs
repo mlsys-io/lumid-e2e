@@ -78,11 +78,12 @@ const settle = async (page, capMs) => {
   let last = -1, same = 0;
   while (Date.now() - t0 < capMs) {
     await page.waitForTimeout(250);
-    const t = (await page.locator("main").first().innerText().catch(() => "")) || "";
+    // evaluate, not locator().innerText(): that auto-waits up to 30 s for <main> to exist.
+    const t = (await page.evaluate(() => (document.querySelector("main") || {}).innerText || "").catch(() => "")) || "";
     const ok = t.trim().length > 40 && !/\bLoading\b/i.test(t.slice(0, 400));
     same = ok && t.length === last ? same + 1 : 0;
     last = t.length;
-    if (same >= 8) return;
+    if (same >= 8 && Date.now() - t0 >= 2500) return;
   }
 };
 
