@@ -42,6 +42,10 @@ const APP = process.env.ONB_APP || "onboarding";
 const GUIDE = "lumid-101";
 const EMAIL = process.env.E2E_ONB_EMAIL || process.env.E2E_CC_EMAIL || "";
 const PASSWORD = process.env.E2E_ONB_PASSWORD || process.env.E2E_CC_PASSWORD || "";
+// A minted lm_session for the test account, used instead of a password sign-in. The tutorial's test account
+// signs in with Google only and must never get a password; the operator mints a short session for its sub.
+const SESSION = process.env.E2E_ONB_SESSION || "";
+const CAN_SIGN_IN = !!SESSION || (!!EMAIL && !!PASSWORD);
 const EXPECT_SUB = process.env.E2E_ONB_SUB || "";
 
 const FIXTURE = join(__dirname, "..", "fixtures", "onboarding-app");
@@ -146,10 +150,18 @@ async function readProbe(page: Page): Promise<Probe> {
 	};
 }
 
-const succeeded = (wf: string) => (probe?.runs ?? []).filter((r) => r.workflow_slug === wf && r.state === "succeeded");
+// /me/runs names a workflow "<app>:<id>" (onboarding:check_setup).
+const succeeded = (wf: string) => (probe?.runs ?? []).filter((r) => (r.workflow_slug === wf || r.workflow_slug === `${APP}:${wf}`) && r.state === "succeeded");
 const runTs = (r: Run) => r.run_id.split(":").pop() ?? "";
 
 async function signIn(page: Page): Promise<void> {
+	if (SESSION) {
+		const host = new URL(process.env.BASE_URL || "https://lum.id").hostname;
+		await page.context().addCookies([{ name: "lm_session", value: SESSION, domain: host,
+			path: "/", httpOnly: true, secure: true, sameSite: "Lax" }]);
+		await page.goto("/studio");
+		return;
+	}
 	for (let attempt = 0; attempt < 3; attempt++) {
 		await page.goto("/auth/login");
 		if (await page.locator("#email").count().catch(() => 0)) break;
@@ -216,7 +228,7 @@ async function showMe(page: Page, s: Show): Promise<{ rang: boolean; onAnchor: b
 	await page.locator("[data-guide-show]").click();
 	const ring = page.locator(`[data-guide-spotlight="${s.target}"] .guide-spot`);
 	const missing = page.locator("[data-guide-missing]");
-	await expect(ring.or(missing).first()).toBeVisible({ timeout: 10_000 });
+	await expect(ring.or(missing).first(), `Show me for ${s.target}${s.workflow ? ` (${s.workflow})` : ""} put up neither a ring nor "not on this page"`).toBeVisible({ timeout: 10_000 });
 	if (!(await ring.isVisible())) return { rang: false, onAnchor: false, onStage: false, onWorkflow: false };
 	await page.waitForTimeout(1_200); // the control scrolls into view smoothly; the ring follows for ~1 s
 	const box = (await ring.boundingBox())!;
@@ -247,7 +259,7 @@ const noHorizontalScroll = (page: Page) =>
 test.describe("36 — the onboarding tutorial in Studio", () => {
 	test.beforeAll(async ({ browser }, testInfo) => {
 		if (!ENABLED || testInfo.project.name !== "chromium") return;
-		if (!EMAIL || !PASSWORD) return;
+		if (!CAN_SIGN_IN) return;
 		testInfo.setTimeout(120_000);
 		const ctx = await browser.newContext();
 		const page = await ctx.newPage();
@@ -272,7 +284,7 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 	test.beforeEach(async ({}, testInfo) => {
 		test.skip(!ENABLED, "ONB_E2E=1 to run the onboarding tutorial spec");
 		test.skip(testInfo.project.name !== "chromium", "one browser is enough for a tour of the UI");
-		test.skip(!EMAIL || !PASSWORD, "E2E_ONB_EMAIL / E2E_ONB_PASSWORD (or E2E_CC_EMAIL / E2E_CC_PASSWORD) not set");
+		test.skip(!CAN_SIGN_IN, "E2E_ONB_SESSION, or E2E_ONB_EMAIL / E2E_ONB_PASSWORD (or E2E_CC_EMAIL / E2E_CC_PASSWORD), not set");
 		expect(session, "signed in during beforeAll").not.toBeNull();
 	});
 
@@ -353,7 +365,8 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 			const s = pageOnly[0];
 			await page.locator(`[data-guide-step="${s.id}"]`).getByRole("link", { name: "Read more on the app's page" }).click();
 			const heading = app.pages.find((p) => p.id === s.show!.page)!.heading;
-			await expect(page.locator("main").getByRole("heading", { name: heading }).first()).toBeVisible({ timeout: 30_000 });
+			// Studio lifts an app page's title into the page header, outside <main>.
+			await expect(page.getByRole("heading", { name: heading }).first()).toBeVisible({ timeout: 30_000 });
 		}
 		await ctx.close();
 	});
@@ -369,8 +382,8 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		const got = await showMe(page, s.show!);
 		expect(got.rang).toBe(true);
 		expect(got.onWorkflow, "the ring sits on solve_case's Run").toBe(true);
-		const title = app.workflows.solve_case.title.replace(/^\d+\.\s*/, "");
-		await expect(page.locator('[data-guide="workflow.run"]:visible').first()).toHaveAttribute("aria-label", new RegExp(title));
+		// The ringed Run control says which workflow it runs (data-guide-workflow); the open panel's own Run is another.
+		await expect(page.locator('[data-guide="workflow.run"][data-guide-workflow="solve_case"]:visible').first()).toBeVisible();
 		await ctx.close();
 	});
 
@@ -636,7 +649,8 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 					const { ctx, page } = await newSession(browser, { width, height: width < 500 ? 844 : 950, dark });
 					await gotoRedirect(page, `/studio/a/${encodeURIComponent(APP)}/${p.id}`);
 					const main = page.locator("main").first();
-					await expect(main.getByRole("heading", { name: p.heading }).first(), "the page's heading").toBeVisible({ timeout: 30_000 });
+					// Studio lifts an app page's title into the page header, outside <main>.
+					await expect(page.getByRole("heading", { name: p.heading }).first(), "the page's heading").toBeVisible({ timeout: 30_000 });
 					const text = await main.innerText();
 					expect(text, "no raw HTML comment on the page").not.toContain("<!--");
 					expect(text, "no raw HTML comment on the page").not.toContain("-->");
