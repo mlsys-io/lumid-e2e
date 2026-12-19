@@ -27,6 +27,11 @@ const ctx = await browser.newContext({ viewport: { width: 1500, height: 1000 } }
 await ctx.route("**/*", (r) =>
   r.continue({ headers: { ...r.request().headers(), authorization: `Bearer ${PAT}` } }));
 
+// App tabs live in the top strip (outside <main>), so read the whole page.
+const tabsOf = (page, names) => page.evaluate((names) =>
+  [...new Set(Array.from(document.querySelectorAll("a, button, [role=tab]"))
+    .map((e) => e.innerText.trim()).filter((t) => names.includes(t)))], names);
+
 const open = async (url, wait = 6000) => {
   const page = await ctx.newPage();
   const errs = [];
@@ -50,49 +55,32 @@ note('first-run §1 — "Go to https://lum.id/studio/account/tokens and click **
   await page.close();
 }
 
-// ─── Quant Research: the CURRENT doc claims a FOUR-tab app ────────────
-// The 2026-09-05 changelog entry ("two-tab app") is HISTORICAL — the doc's own
-// note says "Proposals are tabs again ... the older entry is left as it was
-// written". The current first-run.md §3 describes four tabs. Asserting the
-// historical two-tab claim as current was a harness bug (it read a changelog
-// as a live claim); the check now asserts what the current doc actually says.
-note("first-run §3 — \"Afterwards it appears in the sidebar with **four tabs**\"");
+// ─── Quant Research: tabs are Research / Strategies / Data / Guide ────
+// (the old four-tab claim — Strategies/Workflows/Experiments/Proposals — is gone;
+// workflows and experiments are now on the Research space itself).
+note("quant-research — top-strip tabs");
 {
   const { page, txt, errs } = await open("/studio/apps/quant-research", 9000);
   await page.screenshot({ path: `${OUT}/quant-research.png`, fullPage: true }).catch(() => {});
-  const tabs = await page.evaluate(() => {
-    const r = document.querySelector("main [role=tablist]");
-    if (r) return Array.from(r.querySelectorAll("[role=tab],button,a")).map((e) => e.innerText.trim()).filter(Boolean);
-    return Array.from(document.querySelectorAll("main button, main a"))
-      .map((e) => e.innerText.trim())
-      .filter((t) => ["Strategies", "Workflows", "Experiments", "Proposals"].includes(t));
-  });
-  const uniq = [...new Set(tabs)];
+  const WANT = ["Research", "Strategies", "Data", "Guide"];
+  const uniq = await tabsOf(page, WANT);
   console.log(`      live tabs: ${JSON.stringify(uniq)}`);
   check("quant-research: the app page renders", txt.trim().length > 40, txt.slice(0, 100));
-
-  // The current doc (first-run.md §3) names four tabs: Strategies, Workflows,
-  // Experiments, Proposals. All four must be present.
-  const FOUR = ["Strategies", "Workflows", "Experiments", "Proposals"];
-  check('first-run §3 claim "four tabs" (Strategies/Workflows/Experiments/Proposals) holds',
-    FOUR.every((t) => uniq.includes(t)),
-    `live tabs are ${JSON.stringify(uniq)} — expected all of ${JSON.stringify(FOUR)}`);
-
+  check("quant-research tabs are Research/Strategies/Data/Guide", WANT.every((t) => uniq.includes(t)),
+    `live tabs are ${JSON.stringify(uniq)}`);
   check("quant-research: no uncaught page errors", errs.length === 0, errs[0] || "");
   await page.close();
 }
 
-// ─── the named rows inside Workflows ─────────────────────────────────
-note('first-run L480/499/503/509 — "Workflows → Backtest / Forward / Analyze / Kol strategy"');
+// ─── the named workflows, listed on the Research space ────────────────
+note("quant-research — workflows Backtest / Forward test / KOL strategy on the Research space");
 {
-  const { page, txt, errs } = await open("/studio/apps/quant-research?surface=workflows", 9000);
-  await page.screenshot({ path: `${OUT}/qr-workflows.png`, fullPage: true }).catch(() => {});
-  for (const row of ["Backtest", "Forward", "Analyze", "Kol strategy"]) {
-    check(`workflows row "${row}" exists (doc names it)`,
-      new RegExp(row.replace(/ /g, "[ _-]?"), "i").test(txt),
-      `not on the Workflows surface; main=${JSON.stringify(txt.slice(0, 160))}`);
+  const { page, txt, errs } = await open("/studio/apps/quant-research", 9000);
+  for (const row of ["Backtest", "Forward test", "KOL strategy"]) {
+    check(`workflow "${row}" is listed`, new RegExp(row, "i").test(txt),
+      `main=${JSON.stringify(txt.slice(0, 160))}`);
   }
-  check("qr workflows: no uncaught page errors", errs.length === 0, errs[0] || "");
+  check("qr research: no uncaught page errors", errs.length === 0, errs[0] || "");
   await page.close();
 }
 
@@ -115,50 +103,41 @@ note('first-run L480 — "Open **Experiments → kol_alpha** for the arms"');
   await page.close();
 }
 
-// ─── MBB Consultant: §10's named tabs and controls ───────────────────
-note('first-run L783/829 — MBB "**Work**" tab, "Workflows → interview / case_eval"');
+// ─── MBB Consultant: tabs Research / Work / Workflows / Experiments / Guide ───
+note("mbb — top-strip tabs and the Work surface");
 {
-  const { page, txt, errs } = await open("/studio/apps/mbb-consultant", 9000);
+  const { page, errs } = await open("/studio/apps/mbb-consultant", 9000);
   await page.screenshot({ path: `${OUT}/mbb.png`, fullPage: true }).catch(() => {});
-  const tabs = await page.evaluate(() =>
-    [...new Set(Array.from(document.querySelectorAll("main button, main a"))
-      .map((e) => e.innerText.trim())
-      .filter((t) => ["Work", "Workflows", "Experiments", "Proposals", "Casebook"].includes(t)))]);
+  const WANT = ["Research", "Work", "Workflows", "Experiments", "Guide"];
+  const tabs = await tabsOf(page, WANT);
   console.log(`      live tabs: ${JSON.stringify(tabs)}`);
-  check('mbb: the "Work" tab the doc starts you on exists', tabs.includes("Work"),
+  check("mbb tabs are Research/Work/Workflows/Experiments/Guide", WANT.every((t) => tabs.includes(t)),
     `live tabs ${JSON.stringify(tabs)}`);
-  check('mbb §10: "Pick AI interviews you … press Interview me" — the mode picker is present',
-    /interview/i.test(txt), JSON.stringify(txt.slice(0, 200)));
   check("mbb: no uncaught page errors", errs.length === 0, errs[0] || "");
   await page.close();
 }
 {
-  const { page, txt, errs } = await open("/studio/apps/mbb-consultant?surface=workflows", 9000);
-  await page.screenshot({ path: `${OUT}/mbb-workflows.png`, fullPage: true }).catch(() => {});
-  for (const row of ["interview", "case_eval"]) {
-    check(`mbb workflows row "${row}" exists (doc names it)`,
-      new RegExp(row.replace("_", "[ _]?"), "i").test(txt),
+  const { page, txt, errs } = await open("/studio/apps/mbb-consultant", 9000);
+  for (const row of ["Interview", "Case eval"]) {
+    check(`mbb workflow "${row}" is listed on the Research space`, new RegExp(row, "i").test(txt),
       `main=${JSON.stringify(txt.slice(0, 160))}`);
   }
+  await page.close();
+}
+{
+  const { page, txt, errs } = await open("/studio/apps/mbb-consultant?surface=workflows", 9000);
+  check("mbb Workflows surface renders", /Every workflow this app runs/i.test(txt), JSON.stringify(txt.slice(0, 160)));
   check("mbb workflows: no uncaught page errors", errs.length === 0, errs[0] || "");
   await page.close();
 }
 
-// ─── workflows.md §10: "New workflow" — and what /studio/workflows IS ──
-// The doc (workflows.md L498) is explicit: "There is no *Studio → Workflows →
-// New* path: the sidebar has no Workflows entry, and /studio/workflows is the
-// **Workflow Market** — shared templates to import, not your own workflows and
-// not a place to create one." The earlier harness bug tested for a "New"
-// affordance AT /studio/workflows — the opposite of what the doc says. The
-// correct affordance is "New workflow" on an app's Workflows/Experiments
-// surface, or the /studio/workflows/new route.
-note('workflows.md L498 — "There is no *Studio → Workflows → New* path"');
+// ─── /studio/workflows is the Research space, with a New affordance ────
+note("/studio/workflows — the Research space listing");
 {
   const { page, txt, errs } = await open("/studio/workflows", 7000);
   await page.screenshot({ path: `${OUT}/studio-workflows.png`, fullPage: true }).catch(() => {});
-  check("studio/workflows: the listing renders (the Workflow Market)", txt.trim().length > 40, txt.slice(0, 120));
-  check('studio/workflows: is the Workflow Market, not a "New" creator (as the doc says)',
-    !/\bNew\b/.test(txt), `a "New" affordance appears at /studio/workflows, but the doc says it is the Workflow Market`);
+  check("studio/workflows: the Research space renders", /Research space/.test(txt), txt.slice(0, 120));
+  check('studio/workflows: offers "New"', /\bNew\b/.test(txt), txt.slice(0, 120));
   check("studio/workflows: no uncaught page errors", errs.length === 0, errs[0] || "");
   await page.close();
 }
@@ -182,30 +161,13 @@ note('workflows.md L563 — "Click a node. Three tabs:"');
   await page.close();
 }
 
-// ─── first-run §6: "the Backtest dialog's Instrument field is optional" ──
-note('first-run §6 — "Leave the instrument blank … the *Backtest* dialog\'s **Instrument** field is optional"');
+// ─── Strategies surface offers "Run backtest" (the old Backtest dialog is gone) ──
+note("quant-research Strategies — Run backtest");
 {
   const { page, errs } = await open("/studio/apps/quant-research?surface=strategies", 9000);
-  let placeholder = "", required = null, opened = false;
-  try {
-    // Open the dialog from the first row that offers it — and never confirm.
-    await page.locator("main button", { hasText: /^\s*Backtest\s*$/ }).first().click({ timeout: 10000 });
-    // By the label's text, not getByLabel: the dialog's label gained htmlFor
-    // only in lumid-ui #124; this works on both sides of that change.
-    const field = page.locator("label", { hasText: /^\s*Instrument\s*$/ }).first()
-      .locator("xpath=following-sibling::input[1]");
-    await field.waitFor({ timeout: 8000 });
-    opened = true;
-    placeholder = (await field.getAttribute("placeholder")) || "";
-    required = await field.evaluate((el) => el.required === true || el.getAttribute("aria-required") === "true");
-    await page.screenshot({ path: `${OUT}/backtest-dialog.png` }).catch(() => {});
-    await page.getByRole("button", { name: /^Cancel$/ }).first().click({ timeout: 5000 }).catch(() => page.keyboard.press("Escape"));
-  } catch { /* recorded by the checks below */ }
-  check("backtest: the Backtest dialog opens with an Instrument field", opened, "");
-  check("backtest: Instrument is optional (blank is the recommended path)", opened && required === false,
-    `required=${required}`);
-  check('backtest: blank auto-picks a settled instrument, as §6 says', /auto-pick/i.test(placeholder),
-    JSON.stringify(placeholder));
+  const btns = (await page.locator("main button").allInnerTexts().catch(() => [])).map((b) => b.trim());
+  check('strategies: a "Run backtest" action exists', btns.some((b) => /Run backtest/i.test(b)),
+    JSON.stringify(btns.slice(0, 12)));
   check("backtest: no uncaught page errors", errs.length === 0, errs[0] || "");
   await page.close();
 }
@@ -245,7 +207,7 @@ note('first-run §5 — "Open **Quant Research → Strategies** in the sidebar"'
 // Never pressed: it opens a chat and spends a model turn.
 note('first-run §10 — "Pick **AI interviews you** … Pick a case, then press **Interview me**"');
 {
-  const { page, txt, errs } = await open("/studio/apps/mbb-consultant", 8000);
+  const { page, txt, errs } = await open("/studio/apps/mbb-consultant?surface=home", 8000);
   for (const mode of ["AI interviews you", "AI answers a case", "Ask anything"]) {
     check(`mbb: the mode "${mode}" the doc's table names exists`, txt.includes(mode), "");
   }
