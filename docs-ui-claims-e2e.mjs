@@ -22,6 +22,25 @@ const check = (name, ok, detail = "") => {
 };
 const note = (s) => console.log(`\n${s}`);
 
+
+// Wait for a page to SETTLE instead of sleeping a fixed time: poll <main>'s text
+// every 250 ms and return as soon as it is non-trivial, not "Loading…", and
+// unchanged for eight polls (2 s) in a row. `capMs` is the old fixed wait, kept as the
+// ceiling so a slow page costs what it always did and a fast one costs ~1 s.
+const settle = async (page, capMs, want) => {
+  const t0 = Date.now();
+  let last = -1, same = 0;
+  while (Date.now() - t0 < capMs) {
+    await page.waitForTimeout(250);
+    // evaluate, not locator().innerText(): that auto-waits up to 30 s for <main> to exist.
+    const t = (await page.evaluate(() => (document.querySelector("main") || {}).innerText || "").catch(() => "")) || "";
+    const ok = t.trim().length > 40 && !/\bLoading\b/i.test(t.slice(0, 400)) && (!want || want.test(t));
+    same = ok && t.length === last ? same + 1 : 0;
+    last = t.length;
+    if (same >= 8 && Date.now() - t0 >= 2500) return;
+  }
+};
+
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
 await ctx.route("**/*", (r) =>
@@ -32,12 +51,12 @@ const tabsOf = (page, names) => page.evaluate((names) =>
   [...new Set(Array.from(document.querySelectorAll("a, button, [role=tab]"))
     .map((e) => e.innerText.trim()).filter((t) => names.includes(t)))], names);
 
-const open = async (url, wait = 6000) => {
+const open = async (url, wait = 6000, want) => {
   const page = await ctx.newPage();
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e).slice(0, 120)));
   await page.goto(`https://lum.id${url}`, { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(wait);
+  await settle(page, wait, want);
   const txt = (await page.locator("main").first().innerText().catch(() => "")) || "";
   return { page, txt, errs };
 };
@@ -45,7 +64,7 @@ const open = async (url, wait = 6000) => {
 // ─── first-run §1: the very first instruction in the onboarding doc ───
 note('first-run §1 — "Go to https://lum.id/studio/account/tokens and click **New token**"');
 {
-  const { page, txt, errs } = await open("/studio/account/tokens");
+  const { page, txt, errs } = await open("/studio/account/tokens", 6000, /New token/);
   await page.screenshot({ path: `${OUT}/tokens.png` }).catch(() => {});
   check("tokens: the page the doc sends you to renders", txt.trim().length > 40,
     JSON.stringify(txt.slice(0, 120)));
@@ -60,7 +79,7 @@ note('first-run §1 — "Go to https://lum.id/studio/account/tokens and click **
 // workflows and experiments are now on the Research space itself).
 note("quant-research — top-strip tabs");
 {
-  const { page, txt, errs } = await open("/studio/apps/quant-research", 9000);
+  const { page, txt, errs } = await open("/studio/apps/quant-research", 9000, /Backtest/);
   await page.screenshot({ path: `${OUT}/quant-research.png`, fullPage: true }).catch(() => {});
   const WANT = ["Research", "Strategies", "Data", "Guide"];
   const uniq = await tabsOf(page, WANT);
@@ -75,7 +94,7 @@ note("quant-research — top-strip tabs");
 // ─── the named workflows, listed on the Research space ────────────────
 note("quant-research — workflows Backtest / Forward test / KOL strategy on the Research space");
 {
-  const { page, txt, errs } = await open("/studio/apps/quant-research", 9000);
+  const { page, txt, errs } = await open("/studio/apps/quant-research", 9000, /KOL strategy/i);
   for (const row of ["Backtest", "Forward test", "KOL strategy"]) {
     check(`workflow "${row}" is listed`, new RegExp(row, "i").test(txt),
       `main=${JSON.stringify(txt.slice(0, 160))}`);
@@ -106,7 +125,7 @@ note('first-run L480 — "Open **Experiments → kol_alpha** for the arms"');
 // ─── MBB Consultant: tabs Research / Work / Workflows / Experiments / Guide ───
 note("mbb — top-strip tabs and the Work surface");
 {
-  const { page, errs } = await open("/studio/apps/mbb-consultant", 9000);
+  const { page, errs } = await open("/studio/apps/mbb-consultant", 9000, /Case eval/i);
   await page.screenshot({ path: `${OUT}/mbb.png`, fullPage: true }).catch(() => {});
   const WANT = ["Research", "Work", "Workflows", "Experiments", "Guide"];
   const tabs = await tabsOf(page, WANT);
@@ -117,7 +136,7 @@ note("mbb — top-strip tabs and the Work surface");
   await page.close();
 }
 {
-  const { page, txt, errs } = await open("/studio/apps/mbb-consultant", 9000);
+  const { page, txt, errs } = await open("/studio/apps/mbb-consultant", 9000, /Case eval/i);
   for (const row of ["Interview", "Case eval"]) {
     check(`mbb workflow "${row}" is listed on the Research space`, new RegExp(row, "i").test(txt),
       `main=${JSON.stringify(txt.slice(0, 160))}`);
@@ -125,7 +144,7 @@ note("mbb — top-strip tabs and the Work surface");
   await page.close();
 }
 {
-  const { page, txt, errs } = await open("/studio/apps/mbb-consultant?surface=workflows", 9000);
+  const { page, txt, errs } = await open("/studio/apps/mbb-consultant?surface=workflows", 9000, /Every workflow this app runs/i);
   check("mbb Workflows surface renders", /Every workflow this app runs/i.test(txt), JSON.stringify(txt.slice(0, 160)));
   check("mbb workflows: no uncaught page errors", errs.length === 0, errs[0] || "");
   await page.close();
@@ -134,7 +153,7 @@ note("mbb — top-strip tabs and the Work surface");
 // ─── /studio/workflows is the Research space, with a New affordance ────
 note("/studio/workflows — the Research space listing");
 {
-  const { page, txt, errs } = await open("/studio/workflows", 7000);
+  const { page, txt, errs } = await open("/studio/workflows", 7000, /Research space/);
   await page.screenshot({ path: `${OUT}/studio-workflows.png`, fullPage: true }).catch(() => {});
   check("studio/workflows: the Research space renders", /Research space/.test(txt), txt.slice(0, 120));
   check('studio/workflows: offers "New"', /\bNew\b/.test(txt), txt.slice(0, 120));
@@ -164,7 +183,7 @@ note('workflows.md L563 — "Click a node. Three tabs:"');
 // ─── Strategies surface offers "Run backtest" (the old Backtest dialog is gone) ──
 note("quant-research Strategies — Run backtest");
 {
-  const { page, errs } = await open("/studio/apps/quant-research?surface=strategies", 9000);
+  const { page, errs } = await open("/studio/apps/quant-research?surface=strategies", 9000, /Run backtest/);
   const btns = (await page.locator("main button").allInnerTexts().catch(() => [])).map((b) => b.trim());
   check('strategies: a "Run backtest" action exists', btns.some((b) => /Run backtest/i.test(b)),
     JSON.stringify(btns.slice(0, 12)));
@@ -196,7 +215,7 @@ note('first-run §3 — "Open **Marketplace** … find **Quant Research**, and c
 // ─── first-run §5: "Open Quant Research → Strategies" ────────────────
 note('first-run §5 — "Open **Quant Research → Strategies** in the sidebar"');
 {
-  const { page, txt, errs } = await open("/studio/apps/quant-research?surface=strategies", 9000);
+  const { page, txt, errs } = await open("/studio/apps/quant-research?surface=strategies", 9000, /Your strategies/);
   check("strategies: the surface renders (not stuck loading)",
     /Your strategies/.test(txt) && !/Loading quant-research/.test(txt), txt.slice(0, 160));
   check("strategies: no uncaught page errors", errs.length === 0, errs[0] || "");
@@ -207,7 +226,7 @@ note('first-run §5 — "Open **Quant Research → Strategies** in the sidebar"'
 // Never pressed: it opens a chat and spends a model turn.
 note('first-run §10 — "Pick **AI interviews you** … Pick a case, then press **Interview me**"');
 {
-  const { page, txt, errs } = await open("/studio/apps/mbb-consultant?surface=home", 8000);
+  const { page, txt, errs } = await open("/studio/apps/mbb-consultant?surface=home", 8000, /AI interviews you/);
   for (const mode of ["AI interviews you", "AI answers a case", "Ask anything"]) {
     check(`mbb: the mode "${mode}" the doc's table names exists`, txt.includes(mode), "");
   }

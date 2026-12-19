@@ -68,6 +68,25 @@ const BOOM = /This page hit a snag|Something went wrong/i;
 const mainText = async (page) =>
   (await page.locator("main").first().innerText().catch(() => "")) || "";
 
+
+// Wait for a page to SETTLE instead of sleeping a fixed time: poll <main>'s text
+// every 250 ms and return as soon as it is non-trivial, not "Loading…", and
+// unchanged for eight polls (2 s) in a row. `capMs` is the old fixed wait, kept as the
+// ceiling so a slow page costs what it always did and a fast one costs ~2 s.
+const settle = async (page, capMs) => {
+  const t0 = Date.now();
+  let last = -1, same = 0;
+  while (Date.now() - t0 < capMs) {
+    await page.waitForTimeout(250);
+    // evaluate, not locator().innerText(): that auto-waits up to 30 s for <main> to exist.
+    const t = (await page.evaluate(() => (document.querySelector("main") || {}).innerText || "").catch(() => "")) || "";
+    const ok = t.trim().length > 40 && !/\bLoading\b/i.test(t.slice(0, 400));
+    same = ok && t.length === last ? same + 1 : 0;
+    last = t.length;
+    if (same >= 8 && Date.now() - t0 >= 2500) return;
+  }
+};
+
 const browser = await chromium.launch();
 
 // ─── 0. ANONYMOUS: can a person who has not signed up read the guide? ──
@@ -77,7 +96,7 @@ note("ANONYMOUS — nobody, no account");
   const page = await anon.newPage();
 
   await page.goto("https://lum.id/studio/docs", { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(4000);
+  await settle(page, 4000);
   const idxUrl = page.url();
   const idx = await mainText(page);
   await page.screenshot({ path: `${OUT}/anon-docs-index.png` }).catch(() => {});
@@ -89,7 +108,7 @@ note("ANONYMOUS — nobody, no account");
   console.log(`      main: ${JSON.stringify(idx.slice(0, 110))}`);
 
   await page.goto("https://lum.id/studio/docs/first-run", { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(4000);
+  await settle(page, 4000);
   const fr = await mainText(page);
   const bounced = page.url().includes("/auth/login");
 
@@ -125,7 +144,7 @@ note("PLAIN USER (non-admin) — the docs index");
 {
   const page = await ctx.newPage();
   await page.goto("https://lum.id/studio/docs", { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(4500);
+  await settle(page, 4500);
   const txt = await mainText(page);
   await page.screenshot({ path: `${OUT}/docs-index.png`, fullPage: true }).catch(() => {});
 
@@ -152,7 +171,7 @@ for (const { slug } of VISIBLE) {
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e).slice(0, 120)));
   await page.goto(`https://lum.id/studio/docs/${slug}`, { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(3500);
+  await settle(page, 3500);
   const txt = await mainText(page);
   check(`doc ${slug}: renders real content`,
     txt.length > 500 && !NOT_A_DOC.test(txt) && !BOOM.test(txt),
@@ -186,7 +205,7 @@ note("PLAIN USER — retired slugs still resolve (links in the wild)");
 for (const slug of ALIASES) {
   const page = await ctx.newPage();
   await page.goto(`https://lum.id/studio/docs/${slug}`, { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(3000);
+  await settle(page, 3000);
   const txt = await mainText(page);
   check(`alias ${slug}: still resolves`,
     (txt.length > 500 || (APP_DOCS.includes(slug) && txt.length > 100)) && !NOT_A_DOC.test(txt),
@@ -198,7 +217,7 @@ note("PLAIN USER — Admin+ docs are refused, and say so");
 for (const slug of ADMIN_ONLY) {
   const page = await ctx.newPage();
   await page.goto(`https://lum.id/studio/docs/${slug}`, { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(3000);
+  await settle(page, 3000);
   const txt = await mainText(page);
   const url = page.url();
   // Refused = bounced away, or told. What must NOT happen is the body
@@ -223,7 +242,7 @@ for (const href of LINKS) {
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e).slice(0, 100)));
   await page.goto(`https://lum.id${href}`, { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(3500);
+  await settle(page, 3500);
   const txt = await mainText(page);
   const dead = NOT_A_DOC.test(txt) || BOOM.test(txt) || txt.trim().length < 40;
   check(`link ${href}: lands on something real`, !dead,
@@ -235,7 +254,7 @@ note("PLAIN USER — the UI elements the docs tell you to click");
 {
   const page = await ctx.newPage();
   await page.goto("https://lum.id/studio", { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(5000);
+  await settle(page, 5000);
   const nav = (await page.locator("nav, aside").first().innerText().catch(() => "")) || "";
   await page.screenshot({ path: `${OUT}/sidebar.png` }).catch(() => {});
 
@@ -267,7 +286,7 @@ note("PLAIN USER — the UI elements the docs tell you to click");
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e).slice(0, 120)));
   await page.goto("https://lum.id/studio/workflows/new", { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(6000);
+  await settle(page, 6000);
   const txt = await mainText(page);
   await page.screenshot({ path: `${OUT}/workflow-editor.png` }).catch(() => {});
   for (const el of ["Add", "Undo", "Redo", "YAML"]) {
@@ -280,7 +299,7 @@ note("PLAIN USER — the UI elements the docs tell you to click");
   // first-run.md §"Mint a token" — the very first thing a new reader does.
   const page = await ctx.newPage();
   await page.goto("https://lum.id/studio/account/findata-sql", { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(4500);
+  await settle(page, 4500);
   const txt = await mainText(page);
   await page.screenshot({ path: `${OUT}/findata-mint.png` }).catch(() => {});
   check("findata: the mint surface the doc links to actually offers a credential",
