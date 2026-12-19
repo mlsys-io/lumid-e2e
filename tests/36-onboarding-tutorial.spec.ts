@@ -486,7 +486,7 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		await ctx.close();
 	});
 
-	test("a step Studio works out as done is saved to the account [known mismatch]", async ({ browser }) => {
+	test("a step Studio works out as done is saved to the account (via auto)", async ({ browser }) => {
 		// Finding 8: ticks the rail derives from live state (installed, a run that succeeded) are never stored, so
 		// Claude Code's tutorial (guide_get reads stored progress) starts at a step Studio already shows as done.
 		test.skip(!probe!.progressApi, "lum.id doesn't store guide progress yet (lumid-identity #363 not deployed)");
@@ -501,10 +501,9 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		await railReady(page);
 		await expandAllChapters(page);
 		expect(await itemTicked(page, derived[0]), `${derived[0]} shows as done`).toBe(true);
-		test.fail(true, "lumid-auth-ui #698 is adding a one-time save (via ui) of a step the rail derives as done; flip once it is pushed");
 		const stored = async () => (await api(page, "GET", `/api/v1/me/guides/${encodeURIComponent(APP)}/${GUIDE}`)).body?.steps ?? {};
 		await expect.poll(async () => Object.keys(await stored()), { timeout: 15_000 }).toEqual(expect.arrayContaining(derived));
-		expect((await stored())[derived[0]]?.via).toBe("ui");
+		expect((await stored())[derived[0]]?.via).toBe("auto");
 		await ctx.close();
 	});
 
@@ -583,7 +582,7 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		}
 	});
 
-	test("a live Claude Code tick says it came from Claude Code [known mismatch]", async ({ browser }) => {
+	test("a live Claude Code tick says it came from Claude Code", async ({ browser }) => {
 		test.skip(!probe!.progressApi, "lum.id doesn't store guide progress yet (lumid-identity #363 not deployed)");
 		const step = cliStep();
 		test.skip(!step, "Every step you tick yourself is already done for this account");
@@ -591,7 +590,6 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		await gotoRedirect(page, `/studio/apps/${APP}`);
 		await railReady(page);
 		await selectStep(page, step);
-		test.fail(true, "the live update carries no 'via', so the rail shows the tick as yours (with Undo) until a reload");
 		try {
 			expect((await tickVia(page, step, true)).status).toBe(200);
 			await expect(page.locator(`[data-guide-step="${step}"]`)).toHaveAttribute("data-done", "1", { timeout: 5_000 });
