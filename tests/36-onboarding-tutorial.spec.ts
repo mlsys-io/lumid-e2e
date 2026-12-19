@@ -651,7 +651,10 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 					const main = page.locator("main").first();
 					// Studio lifts an app page's title into the page header, outside <main>. On a phone the app's page tabs
 					// take that row and the title shrinks away; the selected tab is what names the page there.
-					if (width < 500) {
+					if (width < 500 && p.hidden) {
+						// A hidden page has no tab, and on a phone the tabs leave its title no room: it is in the header, unseen.
+						await expect(page.getByRole("heading", { name: p.heading }).first(), "the page's heading").toBeAttached({ timeout: 30_000 });
+					} else if (width < 500) {
 						const tab = page.getByRole("navigation", { name: "This app's pages" }).getByRole("link", { name: p.title, exact: true });
 						await expect(tab, "the page's tab names it at phone width").toBeVisible({ timeout: 30_000 });
 					} else {
