@@ -22,6 +22,24 @@ const check = (name, ok, detail = "") => {
 };
 const note = (s) => console.log(`\n${s}`);
 
+
+// Wait for a page to SETTLE instead of sleeping a fixed time: poll <main>'s text
+// every 250 ms and return as soon as it is non-trivial, not "Loading…", and
+// unchanged for eight polls (2 s) in a row. `capMs` is the old fixed wait, kept as the
+// ceiling so a slow page costs what it always did and a fast one costs ~1 s.
+const settle = async (page, capMs) => {
+  const t0 = Date.now();
+  let last = -1, same = 0;
+  while (Date.now() - t0 < capMs) {
+    await page.waitForTimeout(250);
+    const t = (await page.locator("main").first().innerText().catch(() => "")) || "";
+    const ok = t.trim().length > 40 && !/\bLoading\b/i.test(t.slice(0, 400));
+    same = ok && t.length === last ? same + 1 : 0;
+    last = t.length;
+    if (same >= 8) return;
+  }
+};
+
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
 await ctx.route("**/*", (r) =>
@@ -37,7 +55,7 @@ const open = async (url, wait = 6000) => {
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e).slice(0, 120)));
   await page.goto(`https://lum.id${url}`, { waitUntil: "load", timeout: 60000 });
-  await page.waitForTimeout(wait);
+  await settle(page, wait);
   const txt = (await page.locator("main").first().innerText().catch(() => "")) || "";
   return { page, txt, errs };
 };
