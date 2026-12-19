@@ -118,24 +118,40 @@ type Probe = {
 let session: Awaited<ReturnType<BrowserContext["storageState"]>> | null = null;
 let probe: Probe | null = null;
 
+// lum.id rate-limits a busy account (429) and a rolling service answers 5xx for a moment.
+const TRANSIENT = (status: number) => status === 429 || status === 502 || status === 503 || status === 504;
+
 async function api<T = any>(page: Page, method: "GET" | "PUT", url: string, data?: unknown) {
-	const r = method === "GET" ? await page.request.get(url) : await page.request.put(url, { data });
-	const body = await r.json().catch(() => ({}));
-	return { status: r.status(), body: (body?.data ?? body) as T };
+	for (let attempt = 0; ; attempt++) {
+		const r = method === "GET" ? await page.request.get(url) : await page.request.put(url, { data });
+		if (TRANSIENT(r.status()) && attempt < 4) {
+			const wait = Number(r.headers()["retry-after"]) || 2 ** (attempt + 1);
+			await page.waitForTimeout(Math.min(wait, 30) * 1_000);
+			continue;
+		}
+		const body = await r.json().catch(() => ({}));
+		return { status: r.status(), body: (body?.data ?? body) as T };
+	}
 }
 
 async function readProbe(page: Page): Promise<Probe> {
 	const a = encodeURIComponent(APP);
-	const apps = await api(page, "GET", "/api/v1/me/apps");
+	// The probe decides what is "not deployed yet" (a 404, a missing field) and skips those tests. A rate limit or
+	// an outage is not that: it fails the run instead of turning into dozens of quiet skips (12-20, 31 skipped on 429s).
+	const got: Record<string, number> = {};
+	const read = async (name: string, url: string) => { const r = await api(page, "GET", url); got[name] = r.status; return r; };
+	const apps = await read("apps", "/api/v1/me/apps");
 	const mine = (apps.body?.apps ?? apps.body ?? []).find?.((x: any) => x?.name === APP);
 	const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
-	const runs = await api(page, "GET", `/api/v1/me/runs?limit=500&since=${encodeURIComponent(since)}`);
-	const ui = await api(page, "GET", `/api/v1/me/apps/${a}/ui/idea`);
-	const file = await api(page, "GET", `/api/v1/me/apps/${a}/files?path=${encodeURIComponent(`guide/${GUIDE}.yaml`)}`);
-	const prog = await api(page, "GET", `/api/v1/me/guides/${a}/${GUIDE}`);
-	const wf = await api(page, "GET", `/api/v1/me/workflows/${encodeURIComponent(`${APP}:solve_case`)}`);
-	const exps = await api(page, "GET", `/api/v1/me/apps/${a}/experiments`);
-	const ref = await api(page, "GET", `/api/v1/me/refs/resolve?ref=${encodeURIComponent(`app:${APP}`)}`);
+	const runs = await read("runs", `/api/v1/me/runs?limit=500&since=${encodeURIComponent(since)}`);
+	const ui = await read("ui", `/api/v1/me/apps/${a}/ui/idea`);
+	const file = await read("guide file", `/api/v1/me/apps/${a}/files?path=${encodeURIComponent(`guide/${GUIDE}.yaml`)}`);
+	const prog = await read("progress", `/api/v1/me/guides/${a}/${GUIDE}`);
+	const wf = await read("workflow", `/api/v1/me/workflows/${encodeURIComponent(`${APP}:solve_case`)}`);
+	const exps = await read("experiments", `/api/v1/me/apps/${a}/experiments`);
+	const ref = await read("refs", `/api/v1/me/refs/resolve?ref=${encodeURIComponent(`app:${APP}`)}`);
+	const bad = Object.entries(got).filter(([, s]) => TRANSIENT(s) || s >= 500);
+	if (bad.length) throw new Error(`lum.id was not answering while the spec read the account: ${bad.map(([n, s]) => `${n} ${s}`).join(", ")}`);
 	return {
 		installed: !!mine,
 		appStatus: String(mine?.status ?? ""),
