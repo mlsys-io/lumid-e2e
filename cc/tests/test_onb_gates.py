@@ -251,3 +251,48 @@ def test_gate_cli_names(capsys):
     assert [k for k, *_ in G._pick("onb")] == ["onb-1", "onb-2", "onb-3", "onb-4", "onb-5"]
     assert [k for k, *_ in G._pick("all")] == [1, 2, 3, 4, 5, 6, 7]
     assert G._pick("3")[0][0] == 3
+
+
+def test_onb2_a_skipped_run_step_is_skip_not_pass(tmp_path, monkeypatch):
+    """CC_ONB_SKIP_STEPS=check-setup: no session for it, the step is ticked via ui, the report says SKIP."""
+    s = copy.deepcopy(GOOD["onb-2"])
+    del s[2]                                     # the check-setup session never happens
+    monkeypatch.setenv("CC_ONB_SKIP_STEPS", "check-setup")
+    rc, rep = run_gate("onb-2", s, tmp_path, monkeypatch)
+    assert rc == 0, rep
+    assert "| SKIP |" in rep and "CC_ONB_SKIP_STEPS names check-setup; check-setup ticked via ui instead" in rep
+    assert "1 skipped" in rep
+
+
+def test_onb2_run_budget_counts_runs_and_skips_when_spent(tmp_path, monkeypatch):
+    ledger = tmp_path / "runs.ledger"
+    monkeypatch.setenv("CC_ONB_RUN_LEDGER", str(ledger))
+    monkeypatch.setenv("CC_ONB_RUN_BUDGET", "1")
+    rc, rep = run_gate("onb-2", GOOD["onb-2"], tmp_path, monkeypatch)
+    assert rc == 0, rep
+    rows = [json.loads(x) for x in ledger.read_text().splitlines()]
+    assert [(r["gate"], r["ref"]) for r in rows] == [("onb-2", "workflow:onboarding/check_setup")]
+    s = copy.deepcopy(GOOD["onb-2"])             # the budget is spent now: the run step is skipped
+    del s[2]
+    (tmp_path / "again").mkdir()
+    rc, rep = run_gate("onb-2", s, tmp_path / "again", monkeypatch)
+    assert rc == 0, rep
+    assert "run budget: 0 of 1 left, this step starts 1" in rep
+
+
+def test_ledger_counts_a_timed_out_run_but_not_a_refused_one(tmp_path):
+    from cc.lib import streamjson as sj
+    from cc.lib.onb import OnbCtx
+    c = OnbCtx("onb-3", "fakes", tmp_path)
+    s = sj.Stream()
+    s.events = [
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "a", "name": "mcp__lumid__workflow_run", "input": {"ref": "workflow:onboarding/solve_case"}},
+            {"type": "tool_use", "id": "b", "name": "mcp__lumid__workflow_run", "input": {"ref": "workflow:onboarding/solve_case"}}]}},
+        {"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "a", "is_error": True,
+             "content": 'MCP server "lumid" tool "workflow_run" sent no response or progress for 300s; aborting.'},
+            {"type": "tool_result", "tool_use_id": "b", "is_error": True,
+             "content": "error: This token can't start runs. Make a token with the scope lumid:run"}]}}]
+    c.saw(s)
+    assert c.runs_used() == 1

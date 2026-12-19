@@ -1,5 +1,5 @@
 {
- "version": "0.2.0",
+ "version": "0.2.18",
  "pages": [
   {
    "id": "start",
@@ -115,7 +115,7 @@
     },
     {
      "id": "analyze",
-     "module": "backtest"
+     "module": "grade_tweets"
     }
    ]
   }
@@ -148,6 +148,10 @@
   {
    "id": "grade_chem",
    "title": "Reaction mechanism grader"
+  },
+  {
+   "id": "grade_tweets",
+   "title": "Trading signal grader"
   }
  ],
  "services": {

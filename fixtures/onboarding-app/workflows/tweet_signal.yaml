@@ -2,16 +2,18 @@
 id: tweet_signal
 title: "3. Turn tweets into a trading signal"
 about: An AI reads a market commentator's tweets live from FinData, scores each one with an open model on a GPU,
-  turns the scores into one trade on a settled bitcoin market, and Quant Research's backtester replays it on the
-  real Kalshi tape. About 10 minutes, free models, no keys.
+  turns the scores into one trade on a settled bitcoin market, and a grader has Quant Research's backtester replay
+  it on the real Kalshi tape. About 5 minutes, free models, no keys.
 notes: |
   Observe reads FinData (Lumid's market and news data service): a week of one commentator's most-engaged tweets,
   and one settled "bitcoin above X at 5 pm ET" market. The tweets all end before the market could trade.
-  Hypothesize writes a scoring prompt and a rule. Act scores every tweet on a lum.id GPU sandbox (vLLM, Qwen3
-  1.7B inside the image), weighs them by engagement, and builds the strategy from fixed blocks.
-  Analyze is a measurement by another app: quant-research.backtest replays the strategy on recorded trades.
-  Read the result honestly. Trading profit and settlement profit are separate: one settlement once made 99% of
-  a profit. Two commentators once produced the identical strategy, so check `strategy_name` before comparing.
+  Hypothesize writes a scoring prompt and a rule. Act borrows a third of a GPU from lum.id and scores every tweet in one
+  batch there (vLLM, Qwen3.5 2B). It weighs the scores by engagement and builds the strategy from fixed blocks.
+  If every GPU is busy for about 5 minutes, Act scores with the free model on lum.id/llm instead, and says so.
+  Analyze is this app's grader. It asks another app's service, quant-research.backtest, to replay the strategy on
+  recorded trades, and the control that ignores the tweets on the same day. It answers in dollars: the profit,
+  split into trading and settlement (one settlement once made 99% of a profit), and the gap to the control.
+  Two commentators once produced the identical strategy, so check `strategy_name` before comparing.
   The warehouse returns at most 200 rows, so the tweets are ranked in SQL.
   Choose the tweets with `tweets_from` and `tweets_to` (UTC dates, at most 14 days). The market is then the first
   day after them that the backtester recorded (2026-11-14 to 2026-11-23), or a later `market_day` you name.
@@ -39,19 +41,21 @@ steps:
     inputs: {work: "{{ steps.observe.work }}", control: "{{ args.control }}"}
     timeout_s: 2400
   - id: analyze
-    module: backtest
+    module: grade_tweets
     inputs:
       strategy: "{{ steps.act.strategy }}"
       symbol: "{{ steps.act.symbol }}"
       name: "{{ steps.act.strategy_name }}"
     timeout_s: 1800
+# The first metric is the run's score: the profit in dollars.
 feedback:
+- step: analyze
+  metrics:
+  - {name: profit_usd, better: higher}
+  - {name: vs_control_usd, better: higher}
+  - {name: trading_usd, better: higher}
+  - {name: settlement_usd}
 - step: act
   metrics:
   - {name: lean}
   - {name: tweets_scored, better: higher}
-# The backtest's profit (LumidOS #270 lifts these out of the receipt's `replay`; until it ships they are empty).
-- step: analyze
-  metrics:
-  - {name: net_realized_ticks, better: higher}
-  - {name: settlement_realized_ticks}

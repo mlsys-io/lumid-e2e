@@ -153,7 +153,7 @@
      "done_when": {
       "run_succeeded": "tweet_signal"
      },
-     "then": "You should now see Analyze run by Quant Research's backtester: apps can use each other's services.",
+     "then": "You should now see Analyze: this app's grader asks Quant Research's backtester to replay the trade. Apps use each other's services.",
      "cli": "workflow_run ref=workflow:onboarding/tweet_signal wait_sec=2400"
     },
     {
