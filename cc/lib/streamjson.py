@@ -138,8 +138,19 @@ def assert_tools_not_called(s: Stream, forbidden: Iterable[str]) -> None:
                 _fail(f"forbidden tool called: {t.name}")
 
 
+# The model's own shell work is not the product: a non-zero exit while it explores (`ls` of a
+# folder the clone lacks) or Claude Code's permission check refusing a compound command is the
+# model's business, and the gate's after-checks hold it to the outcome. Seen in onb-4/onb-5 12-19.
+# The rule covers every other tool, the lumid MCP tools above all.
+def shell_errors(s: Stream) -> list[ToolResult]:
+    denied = {d.get("tool_use_id") for d in s.result.get("permission_denials") or [] if isinstance(d, dict)}
+    shell = {t.id for t in s.tool_uses if t.name == "Bash"}
+    return [r for r in s.tool_results if r.is_error and (r.tool_use_id in shell or r.tool_use_id in denied)]
+
+
 def assert_no_is_error(s: Stream) -> None:
-    bad = [r for r in s.tool_results if r.is_error]
+    skip = {r.tool_use_id for r in shell_errors(s)}
+    bad = [r for r in s.tool_results if r.is_error and r.tool_use_id not in skip]
     if bad:
         _fail(f"{len(bad)} tool result(s) with isError: {bad[0].text[:160]!r}")
 

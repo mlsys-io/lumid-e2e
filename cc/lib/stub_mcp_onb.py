@@ -350,6 +350,8 @@ def call(st: dict, name: str, a: dict):
     if missing:
         raise ToolError(f"missing required argument(s) {missing} for {name}")
 
+    if name in ("guide_get", "guide_define") and str(a.get("app", "")).startswith("app:"):
+        a = dict(a, app=a["app"][4:])  # as LumidOS #269 1926e1e: the ref form is accepted
     if name == "guide_get":
         return json.dumps(guide_get(st, a["app"], a["guide"]), indent=1)
     if name == "guide_define":
@@ -492,7 +494,8 @@ If every step is done, congratulate me, suggest /mcp__lumid__status, and stop.
 2. Take the current step only. Say its `say` text in plain words; if it has `show`, tell me where to look in Studio.
    Before the first step that clones or pushes git: app_get ref=app:{app} view=git. If is_owner is false, \
 say I need my own copy to push to, and offer app_fork ref=app:{app}; make it only after I agree.
-3. Do its `cli` line. A Lumid tool call (`<tool> key=value ...`): make that call and sum up the result in a few lines. \
+3. If its `done_when` (step 4) already holds, skip to step 5: do not run anything. \
+Otherwise do its `cli` line. A Lumid tool call (`<tool> key=value ...`): make that call and sum up the result in a few lines. \
 A shell or git command: show it and ask me before you run it.
 4. Check its `done_when` before ticking it:
    installed -> app_get ref=app:{app} answers without an error
