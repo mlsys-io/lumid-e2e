@@ -27,6 +27,7 @@ import { gotoRedirect } from "../fixtures/nav";
 // Parts that need code that may not be deployed yet skip with the reason, found at run time:
 //   the rail, anchors, wizard card, two-step Claude Code dialog   lumid-auth-ui #698
 //   stored progress, stage list, reading the app's guide file      lumid-identity #363
+//   an app's own grader on the Services page                        lumid-identity #364 (and owning the app)
 //   the app's v0.2 pages                                           the app's v0.2 install
 // Known mismatches are pinned as test.fail(): when one starts passing, the fix shipped; drop the marker.
 //
@@ -43,7 +44,8 @@ const EXPECT_SUB = process.env.E2E_ONB_SUB || "";
 
 const FIXTURE = join(__dirname, "..", "fixtures", "onboarding-app");
 
-type Show = { target: string; workflow?: string; stage?: string; page?: string; experiment?: string };
+// A show with only a `page` rings nothing: the step links to that page instead (app guide e685055).
+type Show = { target?: string; workflow?: string; stage?: string; page?: string; experiment?: string };
 type Step = { id: string; say: string; show?: Show; done_when: Record<string, unknown>; do?: Record<string, unknown>; cli?: string };
 type Chapter = { id: string; title: string; steps: Step[] };
 type GuideFile = { id: string; title: string; chapters: Chapter[] };
@@ -101,6 +103,7 @@ type Probe = {
 	guideFile: boolean;   // Studio can read guide/lumid-101.yaml from the install (identity #363)
 	progressApi: boolean; // /me/guides (identity #363)
 	stagesApi: boolean;   // engine.stages on the workflow (identity #363)
+	isOwner: boolean | null; // the account's install is its own copy (refs/resolve); null when unknown
 	runs: Run[];
 	progress: Record<string, { via: string }>;
 	experiments: any[];
@@ -126,6 +129,7 @@ async function readProbe(page: Page): Promise<Probe> {
 	const prog = await api(page, "GET", `/api/v1/me/guides/${a}/${GUIDE}`);
 	const wf = await api(page, "GET", `/api/v1/me/workflows/${encodeURIComponent(`${APP}:solve_case`)}`);
 	const exps = await api(page, "GET", `/api/v1/me/apps/${a}/experiments`);
+	const ref = await api(page, "GET", `/api/v1/me/refs/resolve?ref=${encodeURIComponent(`app:${APP}`)}`);
 	return {
 		installed: !!mine,
 		appStatus: String(mine?.status ?? ""),
@@ -133,6 +137,7 @@ async function readProbe(page: Page): Promise<Probe> {
 		guideFile: file.status === 200,
 		progressApi: prog.status === 200 && typeof prog.body?.steps === "object",
 		stagesApi: (wf.body?.definition?.engine?.stages ?? wf.body?.engine?.stages ?? []).length >= 4,
+		isOwner: ref.status === 200 && typeof ref.body?.is_owner === "boolean" ? ref.body.is_owner : null,
 		runs: ((runs.body?.runs ?? []) as Run[]).filter((r) => r.app === APP || r.run_id?.startsWith(`scheduled:${APP}:`)),
 		progress: prog.status === 200 ? (prog.body?.steps ?? {}) : {},
 		experiments: exps.body?.experiments ?? [],
@@ -303,7 +308,7 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		await railReady(page);
 
 		for (const s of STEPS) {
-			if (!s.show || s.show.target === "guide.resume") continue; // guide.resume: its own test below
+			if (!s.show?.target) continue; // a page-only show rings nothing: its own test below
 			const route = targetRoute(s.show);
 			if (route) await gotoRedirect(page, route);
 			await expect(page.locator(RAIL).first()).toBeVisible({ timeout: 25_000 });
@@ -324,16 +329,26 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		await ctx.close();
 	});
 
-	test("Show me on the first step rings the Resume guide button [known mismatch]", async ({ browser }) => {
-		// read-idea points at guide.resume, which is drawn only while the rail is hidden: from the open
-		// rail "Show me" can only say the control isn't there.
-		const s = STEPS.find((x) => x.id === "read-idea")!;
+	test("a step that points at a page links to it instead of ringing something", async ({ browser }) => {
+		// read-idea: show {page: idea}. It used to ring the Resume guide button, which isn't drawn while the rail is open.
+		const pageOnly = STEPS.filter((x) => x.show && !x.show.target && x.show.page);
+		expect(pageOnly.map((x) => x.id), "the guide has page-only steps").toContain("read-idea");
 		const { ctx, page } = await newSession(browser, { guideOpen: true });
 		await gotoRedirect(page, `/studio/apps/${APP}`);
 		await railReady(page);
-		test.fail(true, "guide.resume renders only while the rail is hidden");
-		await selectStep(page, s.id);
-		expect((await showMe(page, s.show!)).rang, "read-idea's Show me rings something").toBe(true);
+		for (const s of pageOnly) {
+			await selectStep(page, s.id);
+			const card = page.locator(`[data-guide-step="${s.id}"]`);
+			await expect(card.locator("[data-guide-show]"), `${s.id}: no Show me, there is no control to ring`).toHaveCount(0);
+			const link = card.getByRole("link", { name: "Read more on the app's page" });
+			await expect(link).toHaveAttribute("href", `/studio/a/${encodeURIComponent(APP)}/${s.show!.page}`);
+		}
+		if (probe!.pagesV02) {
+			const s = pageOnly[0];
+			await page.locator(`[data-guide-step="${s.id}"]`).getByRole("link", { name: "Read more on the app's page" }).click();
+			const heading = app.pages.find((p) => p.id === s.show!.page)!.heading;
+			await expect(page.locator("main").getByRole("heading", { name: heading }).first()).toBeVisible({ timeout: 30_000 });
+		}
 		await ctx.close();
 	});
 
@@ -601,6 +616,9 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 
 	// ── 9. the Services page lists the app's grader ─────────────────────────────
 	test("the Services page lists the tutorial's grader", async ({ browser }) => {
+		// A non-admin app's own command service registers and serves only that app's workflows (lumid-identity #364),
+		// so the grader is listed for whoever owns the copy: the account after chapter 4's own-copy step.
+		test.skip(probe!.isOwner === false, "This account uses the publisher's copy of the app: the grader is listed once it makes its own copy (chapter 4, own-copy)");
 		const { ctx, page } = await newSession(browser);
 		await gotoRedirect(page, "/studio/research-fleet/services");
 		const head = page.locator('[data-guide="services.page"]');
@@ -609,7 +627,7 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		await expect(page.locator("#svc-apps"), "the From apps list").toBeVisible({ timeout: 30_000 });
 		const grader = app.modules.find((m) => m.id === "grade_case")!;
 		const list = page.locator("section", { has: page.locator("#svc-apps") });
-		await expect(list.getByText(new RegExp(`${grader.title}|${grader.id}`, "i")).first(), `"${grader.title}" is offered`).toBeVisible({ timeout: 30_000 });
+		await expect(list.getByText(new RegExp(`${grader.title}|${grader.id}`, "i")).first(), `"${grader.title}" is offered (needs lumid-identity #364)`).toBeVisible({ timeout: 30_000 });
 		await ctx.close();
 	});
 

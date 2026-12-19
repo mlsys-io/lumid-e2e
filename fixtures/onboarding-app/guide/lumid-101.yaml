@@ -11,10 +11,10 @@ chapters:
   steps:
   - id: read-idea
     say: "A workflow on Lumid is a research loop: Observe, Hypothesize, Act, Analyze. You improve it by running versions against each other, with AI drafting the next version."
-    show: {target: guide.resume, page: idea}
+    show: {page: idea}
     done_when: {manual: true}
     then: "You should now know the four words. The page also shows what Lumid gives you."
-    cli: "agent_get ref=app:onboarding path=ui/idea.md"
+    cli: "agent_get agent=onboarding path=ui/idea.md"
 
 - id: setup
   title: Set up (no keys)
@@ -68,7 +68,7 @@ chapters:
     do: {run: speed_up_polar, inputs: {effort: quick}}
     done_when: {run_succeeded: speed_up_polar}
     then: "A score of 0 is a real result here. The why says what went wrong."
-    cli: "workflow_run ref=workflow:onboarding/speed_up_polar inputs={\"effort\":\"quick\"} wait_sec=1800"
+    cli: "workflow_run ref=workflow:onboarding/speed_up_polar args={\"effort\":\"quick\"} wait_sec=1800"
   - id: run-tweets
     say: "Run Turn tweets into a trading signal. It reads live data, scores tweets on a GPU, and another app backtests the trade."
     show: {target: workflow.run, workflow: tweet_signal}
@@ -93,6 +93,11 @@ chapters:
 - id: implement
   title: Make your own workflow
   steps:
+  - id: own-copy
+    say: "Make your own copy of this app, unless you made it. Your copy lives in your own git repo, so you can change it."
+    done_when: {manual: true}
+    then: "You should now see the app still in My Apps: it is your copy now, under the same name."
+    cli: "app_fork ref=app:onboarding"
   - id: open-in-claude-code
     say: "Open this app in Claude Code with the second block, Open this app. It clones the app's git repo and starts Claude."
     show: {target: claude_code.button}
@@ -100,15 +105,15 @@ chapters:
     then: "You should now be in the app's folder, with Claude Code running."
     cli: "(run in a terminal) the Open this app block from Studio's Claude Code dialog"
   - id: draft
-    say: "Ask Claude Code to copy Solve a consulting case into a workflow of your own, then push it to a cc/ branch."
+    say: "Ask Claude Code to copy Solve a consulting case to workflows/my_case.yaml, with id my_case. Then push it to a cc/ branch."
     done_when: {git_pushed: "cc/*"}
     then: "Files change through git; actions go through Lumid's tools. Claude Code never writes files through Lumid."
     cli: "git switch -c cc/my-first-workflow && git push -u origin cc/my-first-workflow"
   - id: draft-run
     say: "Ask Claude Code to run your workflow at that branch. It is a draft run: your live app does not change."
-    done_when: {draft_run: solve_case}
+    done_when: {draft_run: my_case}
     then: "You should now see the run marked with its branch."
-    cli: "workflow_run ref=workflow:onboarding/solve_case git_ref=cc/my-first-workflow wait_sec=600"
+    cli: "workflow_run ref=workflow:onboarding/my_case git_ref=cc/my-first-workflow wait_sec=600"
   - id: merge
     say: "If you like it, merge the branch into main. Your app now runs your version."
     done_when: {manual: true}
@@ -119,10 +124,10 @@ chapters:
   title: Improve it with AI
   steps:
   - id: iterate
-    say: "In Claude Code, run /mcp__lumid__iterate on the evolve_case experiment. It drafts a new version for you to review."
+    say: "Ask Claude Code for a third version in experiments/evolve_case.yaml: a house style it expects to score higher. It changes the file through git, like any change."
     done_when: {manual: true}
-    then: "You should now see a third version in experiments/evolve_case.yaml."
-    cli: "/mcp__lumid__iterate experiment:onboarding/evolve_case"
+    then: "You should now see a third version under Experiments, once it is merged to main."
+    cli: "(ask Claude Code) add a third version to experiments/evolve_case.yaml, then push it on a cc/ branch and merge it"
   - id: run-experiment
     say: "Open Experiments and run evolve_case. Each version runs three times on the same case."
     show: {target: experiments.tab}

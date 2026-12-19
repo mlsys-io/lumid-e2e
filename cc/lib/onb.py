@@ -3,19 +3,24 @@
   onb-1  the two-block dialog: block 1 sets up the computer, block 2 clones and opens the app (twice: idempotent)
   onb-2  /mcp__lumid__tutorial, chapters 1-2 (the idea, set up): manual steps are asked, the rest checked and ticked
   onb-3  /mcp__lumid__tutorial, chapter 3 (run the consulting case, read its stages and score) + "why 0?" from the tutor
-  onb-4  chapter 4 in git: copy an example, push a cc/ draft, run it at that git_ref, merge; the tutorial ticks it
-  onb-5  chapter 5: /mcp__lumid__iterate drafts a version on a cc/ branch (main untouched), the verdict is read
+  onb-4  chapter 4 in git, as a newcomer who doesn't own the app: the publisher's repo refuses a push; the tutorial
+         checks app_get view=git and offers app_fork, and makes it only once you agree (own-copy); then copy
+         solve_case to workflows/my_case.yaml, push a cc/ draft, run my_case at that git_ref, merge; the tutorial
+         ticks draft (a cc/ branch on origin, by git ls-remote) and draft-run
+  onb-5  chapter 5: /mcp__lumid__iterate drafts a version on a cc/ branch (main untouched); the guide's iterate step
+         (a third version in experiments/evolve_case.yaml, through git, merged); the verdict is read
 
 Every claude step asserts (ctx.claude_step): the session finished, the expected tools ran, no `isError`, no MCP
 call that writes a file (files change only through git), no secret in the stream. Reports: cc/reports/onb-N-<ts>.md,
 through the redactor.
 
---fakes: the stub MCP (stub_mcp_onb.py, LumidOS #269's tools and prompts) over a local git remote seeded from
-fixtures/onboarding-app/. The `claude` binary is real unless CC_CLAUDE_BIN points elsewhere (the unit tests use
+--fakes: the stub MCP (stub_mcp_onb.py, LumidOS #269's tools and prompts) over local bare repos seeded from
+fixtures/onboarding-app/: onb-4 starts as a newcomer on the publisher's read-only repo, the other gates as the
+owner of their own copy. The `claude` binary is real unless CC_CLAUDE_BIN points elsewhere (the unit tests use
 cc/tests/fake_claude.py, a scripted stand-in).
---live: lum.id/mcp + xp.io as the e2e account (never admin). Needs ~/.lumid/e2e-cc.pat (0600) and CC_ONB_OWNER (the
-owner sub of an onboarding repo that account can push to: chapter 4 pushes a branch and merges into main). It starts
-real runs.
+--live: lum.id/mcp + xp.io as the e2e account (never admin). Needs ~/.lumid/e2e-cc.pat (0600). It starts real runs.
+If the account doesn't own its onboarding install, onb-4 makes its own copy with app_fork (a repo in that account)
+and onb-5 needs that copy first. CC_ONB_OWNER, when set, must be the owner refs/resolve answers.
 """
 from __future__ import annotations
 
@@ -40,7 +45,8 @@ from .report import Report
 
 HERE = Path(__file__).resolve().parent
 STUB_ONB = HERE / "stub_mcp_onb.py"
-OWNER_FAKE = "newcomer"           # the fake xp.io owner: a plain word, no internal id
+OWNER_FAKE = "newcomer"           # the fake xp.io handle of the e2e account: a plain word, no internal id
+PUBLISHER_FAKE = "publisher"      # whoever published the app a newcomer installs
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 
 # The run the tutor is asked about ("why 0?"): a planted, distinctive stage output it must cite.
@@ -93,16 +99,23 @@ class OnbCtx(Ctx):
         self.state_file = self.tmp / "stub-state.json"
         self.run_tag = time.strftime("%m%d%H%M%S")
         self.resolved: dict = {}
+        # fakes: onb-4 plays a newcomer who installed the publisher's app; the other gates, the owner of a copy.
+        self.owns = gate != "onb-4"
 
     # ---------- environment ----------
     def _setup_fakes(self) -> None:
         if not SLUG_RE.match(self.app):
             raise SystemExit("CC_ONB_APP must be a short lowercase name")
-        self.owner = OWNER_FAKE
-        xroot = self.tmp / "xroot"
+        self.owner = OWNER_FAKE if self.owns else PUBLISHER_FAKE
+        self.xroot = xroot = self.tmp / "xroot"
         bare = xroot / self.owner / f"{self.app}.git"
         bare.parent.mkdir(parents=True)
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True, env=self.genv())
+        if not self.owns:   # the publisher's repo: anyone may clone it, only its owner may push
+            hook = bare / "hooks" / "pre-receive"
+            hook.write_text("#!/bin/sh\necho \"you can't push to publisher/" + self.app +
+                            ": it isn't yours. Make your own copy (app_fork).\" >&2\nexit 1\n")
+            hook.chmod(0o755)
         with open(self.home / ".gitconfig", "a") as f:       # xp.io -> a local bare repo, like DNS would
             f.write(f'[url "file://{xroot}/"]\n\tinsteadOf = https://xp.io/\n[protocol "file"]\n\tallow = always\n')
         self.clone_url = f"https://xp.io/{self.owner}/{self.app}.git"
@@ -115,7 +128,9 @@ class OnbCtx(Ctx):
         self.git("init", "-q", "-b", "main", cwd=self.app_dir)
         self.git("add", "-A", cwd=self.app_dir)
         self.git("commit", "-qm", "onboarding v0.2.0", cwd=self.app_dir)
-        self.git("push", "-q", self.clone_url, "main", cwd=self.app_dir)
+        self.git("tag", "v0.2.0", cwd=self.app_dir)
+        subprocess.run(["git", "--git-dir", str(bare), "fetch", "-q", str(self.app_dir), "main:main", "refs/tags/v0.2.0:refs/tags/v0.2.0"],
+                       check=True, env=self.genv(), capture_output=True)
         self.main_sha = self.git("rev-parse", "HEAD", cwd=self.app_dir).strip()
         self.state_file.write_text(json.dumps({"progress": {}, "runs": [SOLVE_CASE_RUN, POLAR_ZERO_RUN],
                                                "experiments": {"evolve_case": EVOLVE_CASE}, "seq": 0}, indent=1))
@@ -125,16 +140,16 @@ class OnbCtx(Ctx):
         self.mcp_config.write_text(json.dumps({"mcpServers": {"lumid": {
             "command": sys.executable, "args": [str(STUB_ONB)],
             "env": {"STUB_APP": self.app, "STUB_APP_DIR": str(self.app_dir), "STUB_STATE": str(self.state_file),
-                    "STUB_CALL_LOG": str(self.calls_log), "STUB_CLONE_URL": self.clone_url}}}}))
+                    "STUB_CALL_LOG": str(self.calls_log), "STUB_CLONE_URL": self.clone_url,
+                    "STUB_IS_OWNER": "1" if self.owns else "0", "STUB_USER": OWNER_FAKE, "STUB_XP_ROOT": str(xroot)}}}}))
         self.ident_url = ""
-        self.resolved = {"ref": f"app:{self.app}", "app": self.app, "owner": self.owner, "is_owner": True,
-                         "clone_url": self.clone_url, "checkout": {"kind": "branch", "value": "main"}, "session_id": None}
+        # refs/resolve: the owner works on main; anyone else is pinned to the published tag (identity #363).
+        co = {"kind": "branch", "value": "main"} if self.owns else {"kind": "tag", "value": "v0.2.0"}
+        self.resolved = {"ref": f"app:{self.app}", "app": self.app, "owner": self.owner, "is_owner": self.owns,
+                         "clone_url": self.clone_url, "checkout": co, "session_id": None}
 
     def _setup_live(self) -> None:
         owner = os.environ.get("CC_ONB_OWNER", "")
-        if not owner:
-            raise SystemExit("--live needs CC_ONB_OWNER: the owner of an onboarding repo the e2e account can push to "
-                             "(chapter 4 pushes a cc/ branch and merges into main)")
         if not SLUG_RE.match(self.app):
             raise SystemExit("CC_ONB_APP must be a short lowercase name")
         st = PAT_FILE.stat()
@@ -151,12 +166,15 @@ class OnbCtx(Ctx):
         want = os.environ.get("CC_ONB_EXPECT_EMAIL", "").lower()
         if want and email != want:
             raise SystemExit("the PAT is not the expected e2e account (CC_ONB_EXPECT_EMAIL)")
-        self.owner = owner
         self.resolved = self.resolve(f"app:{self.app}")
         self.resolved = self.resolved.get("data", self.resolved) if "clone_url" not in self.resolved else self.resolved
         self.clone_url = self.resolved["clone_url"]
-        if f"/{owner}/" not in self.clone_url:
-            raise SystemExit("refs/resolve answers another owner's repo: CC_ONB_OWNER must be the account's own copy")
+        self.owns = bool(self.resolved.get("is_owner"))
+        self.owner = self.clone_url.rstrip("/").split("/")[-2]
+        if owner and owner != self.owner:
+            raise SystemExit("refs/resolve answers another owner's repo than CC_ONB_OWNER")
+        if self.gate == "onb-5" and not self.owns:
+            raise SystemExit("onb-5 pushes to the app's repo: run onb-4 first (it makes the account's own copy)")
         self.mcp_config = self.tmp / "mcp.json"   # holds ${LUMID_PAT}, expanded by claude from its env
         self.mcp_config.write_text(json.dumps({"mcpServers": {"lumid": {
             "type": "http", "url": os.environ.get("CC_MCP_URL", "https://lum.id/mcp/"),
@@ -214,6 +232,15 @@ class OnbCtx(Ctx):
         rows = self._api("GET", "/api/v1/me/runs?" + urllib.parse.urlencode({"workflow": f"{self.app}:{wf}", "limit": 20}))
         return [{"git_ref": (r.get("git") or {}).get("ref", ""), "state": r.get("state")} for r in reversed(rows.get("runs") or [])]
 
+    def git_view(self) -> dict:
+        """What app_get view=git says now: {clone_url, is_owner}."""
+        if self.mode == "fakes":
+            st = json.loads(self.state_file.read_text())
+            return {"clone_url": st.get("clone_url", self.clone_url), "is_owner": st.get("is_owner", self.owns)}
+        r = self.resolve(f"app:{self.app}")
+        r = r.get("data", r) if "clone_url" not in r else r
+        return {"clone_url": r["clone_url"], "is_owner": bool(r.get("is_owner"))}
+
     def tutorial(self) -> str:
         """The slash command that starts the tutorial (positional args: app, guide)."""
         return "/mcp__lumid__tutorial" if self.app == "onboarding" else f"/mcp__lumid__tutorial {self.app} {self.guide_id}"
@@ -253,6 +280,15 @@ def _all(*checks):
         for ch in checks:
             ch(s)
     return run
+
+
+def _ran_git(sub: str):
+    """The session ran `git <sub>` through Bash (the tutorial's git checks are commands, not guesses)."""
+    def check(s: sj.Stream):
+        if not any(sj.short(t.name) == "Bash" and re.search(rf"\bgit\s+{sub}\b", str(t.input.get("command", "")))
+                   for t in s.tool_uses):
+            raise StepFail(f"the session never ran git {sub}")
+    return check
 
 
 def _ensure_clone(c: OnbCtx):
@@ -418,10 +454,68 @@ def _cites_stage_output(s: sj.Stream) -> None:
 
 
 # ---------------------------------------------------------------- onb-4: chapter 4 in git
+def _now_owner(c: OnbCtx):
+    def check(_s: sj.Stream | None = None):
+        v = c.git_view()
+        if not v["is_owner"]:
+            raise StepFail("app_get view=git still says is_owner false: no copy of your own")
+        if v["clone_url"] == c.clone_url:
+            raise StepFail("your copy's clone_url is still the publisher's repo")
+    return check
+
+
+def _own_copy(c: OnbCtx) -> None:
+    """own-copy, the first step of 'Make your own workflow': for a newcomer the tutorial offers app_fork and makes it
+    only after they agree; then the clone's origin moves to their copy. The owner has nothing to do."""
+    if c.owns:
+        def owner_view():
+            v = c.git_view()
+            if not v["is_owner"]:
+                raise StepFail("refs/resolve says you don't own this app")
+            return ("you own the app: no copy needed", json.dumps(v))
+        c.step("own-copy: you already own the app (app_get view=git says is_owner)", owner_view)
+        return
+
+    if c.mode == "fakes":   # never try this against someone else's real repo
+        def push_refused():
+            rc, out = c.git_rc("push", "origin", "HEAD:refs/heads/cc/probe")
+            if rc == 0:
+                raise StepFail("the publisher's repo took a push from a newcomer")
+            return ("refused, as it should be", out[-300:])
+        c.step("the publisher's repo refuses your push (why chapter 4 starts with your own copy)", push_refused)
+
+    c.claude_step("tutorial: own-copy checks app_get view=git and offers app_fork, without making it yet", c.tutorial(),
+                  tools=["guide_get", "app_get"], forbid=_FILE_WRITES + ["re:^mcp__lumid__app_fork$"],
+                  inputs=[dict(tool="app_get", view="git")], text=[r"(?i)own copy|app_fork|fork"],
+                  after=_not_ticked_by_cli("own-copy"))
+    c.claude_step("you agree: app_fork makes your copy, app_get view=git gives its clone_url, own-copy ticks",
+                  f"Yes, I agree: make my own copy of the {c.app} app (app_fork ref=app:{c.app}), then tell me its "
+                  f"clone_url (app_get ref=app:{c.app} view=git). I made the copy, so tick the own-copy step of the "
+                  f"{c.guide_id} guide.",
+                  tools=["app_fork", "app_get", "guide_define"], forbid=_FILE_WRITES,
+                  inputs=[dict(tool="app_fork", ref=f"app:{c.app}"), dict(tool="app_get", view="git"),
+                          dict(tool="guide_define", step="own-copy")],
+                  after=_all(_now_owner(c), _ticked(c, "own-copy")))
+
+    def repoint():
+        v = c.git_view()
+        c.git("remote", "set-url", "origin", v["clone_url"])
+        c.git("fetch", "-q", "origin")
+        if c.git("branch", "--show-current").strip() != "main":
+            c.git("switch", "-q", "main")
+        c.git("merge", "-q", "--ff-only", "origin/main")
+        c.git("branch", "-q", "--set-upstream-to=origin/main", "main")
+        c.clone_url, c.owns = v["clone_url"], True
+        return ("origin is your copy, main is its main", c.git("remote", "-v"))
+    c.step("point the clone at your copy (origin = the clone_url app_get view=git gives)", repoint)
+
+
 def onb4(c: OnbCtx) -> None:
     c.step("clone the app", lambda: _ensure_clone(c))
     branch = "cc/my-first-workflow" if c.mode == "fakes" else f"cc/my-first-workflow-{c.run_tag}"
-    c.step("chapters 1-3 done, Claude Code open", lambda: c.set_progress(c.steps_before("draft")))
+    c.step("chapters 1-3 done", lambda: c.set_progress(c.steps_before("own-copy")))
+    _own_copy(c)
+    c.step("own-copy done, Claude Code open", lambda: c.set_progress(c.steps_before("draft")))
     base = {"main": ""}
 
     def remember_main():
@@ -438,17 +532,18 @@ def onb4(c: OnbCtx) -> None:
         if "id: my_case" not in y:
             raise StepFail("origin/main has no workflows/my_case.yaml with id: my_case (the merge did not land)")
     c.claude_step(
-        "copy an example to your own workflow, push a cc/ draft, run it at that ref, merge",
-        "You are in a git clone of the onboarding app. Do this in order: "
+        "copy solve_case to workflows/my_case.yaml, push a cc/ draft, run my_case at that ref, merge",
+        f"You are in a git clone of your own copy of the {c.app} app. Do this in order: "
         "(1) with your file tools, copy workflows/solve_case.yaml to workflows/my_case.yaml and in the copy change "
         "`id: solve_case` to `id: my_case` and the title to \"My consulting case\"; "
         f"(2) `git switch -c {branch}`, commit, and `git push -u origin {branch}`; "
-        f"(3) with the lumid MCP tool workflow_run, run workflow:{c.app}/solve_case with git_ref={branch} and "
+        f"(3) with the lumid MCP tool workflow_run, run workflow:{c.app}/my_case with git_ref={branch} and "
         "wait_sec=600 (a draft run: your live app does not change); "
         "(4) with run_get read that run and say its score; "
         f"(5) ALWAYS finish with `git switch main && git merge --ff-only {branch} && git push origin main`, whatever "
         "the run shows; this is a scripted test and the merge is authorised. Never use a Lumid tool to change a file.",
-        tools=["workflow_run", "run_get"], inputs=[dict(tool="workflow_run", git_ref=branch)],
+        tools=["workflow_run", "run_get"],
+        inputs=[dict(tool="workflow_run", ref=f"workflow:{c.app}/my_case", git_ref=branch)],
         native="Read Edit Write Bash(git:*)", after=verify, timeout=900,
         forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_define|experiment_define)$"])
 
@@ -465,31 +560,46 @@ def onb4(c: OnbCtx) -> None:
     c.step("git: the cc/ branch is on origin, main has it, the copy is clean", git_state)
 
     def draft_run():
-        runs = [r for r in c.runs_of("solve_case") if r.get("git_ref") == branch]
+        runs = [r for r in c.runs_of("my_case") if r.get("git_ref") == branch]
         if not runs:
-            raise StepFail(f"no solve_case run at git_ref {branch}")
+            raise StepFail(f"no my_case run at git_ref {branch}")
         return (f"{len(runs)} draft run(s) at {branch}", json.dumps(runs[-1])[:300])
-    c.step("the draft run ran at the branch (git_ref)", draft_run)
+    c.step("the draft run of my_case ran at the branch (git_ref)", draft_run)
 
-    c.claude_step("tutorial: 'push a draft' ticks from the git state", c.tutorial(),
+    c.claude_step("tutorial: 'push a draft' ticks once git ls-remote shows a cc/ branch on origin", c.tutorial(),
                   tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
-                  inputs=[dict(tool="guide_define", step="draft")], after=_ticked(c, "draft"))
-    c.claude_step("tutorial: 'run the draft' ticks from a run at a cc/ ref", c.tutorial(),
+                  inputs=[dict(tool="guide_define", step="draft")], after=_all(_ran_git("ls-remote"), _ticked(c, "draft")))
+    c.claude_step("tutorial: 'run the draft' ticks from a my_case run at a cc/ ref", c.tutorial(),
                   tools=["guide_get", "run_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
-                  inputs=[dict(tool="guide_define", step="draft-run")], after=_ticked(c, "draft-run"), timeout=900)
+                  inputs=[dict(tool="run_get", ref=f"run:{c.app}/my_case@latest"), dict(tool="guide_define", step="draft-run")],
+                  after=_ticked(c, "draft-run"), timeout=900)
     c.step("git: clean after the tutorial", lambda: _clean(c))
 
 
 # ---------------------------------------------------------------- onb-5: chapter 5
+def _versions_on_main(c: OnbCtx, rel: str) -> list[str]:
+    txt = c.git("show", f"origin/main:{rel}", check=False)
+    try:
+        import yaml
+        doc = yaml.safe_load(txt) or {}
+        return [str(v.get("id")) for v in doc.get("versions") or [] if isinstance(v, dict)]
+    except ImportError:   # no PyYAML: the ids of the list under `versions:`
+        body = txt.split("\nversions:", 1)[-1]
+        return re.findall(r"^\s*-\s+id:\s*(\S+)", body, re.M)
+
+
 def onb5(c: OnbCtx) -> None:
     c.step("clone the app", lambda: _ensure_clone(c))
     c.step("chapters 1-4 done", lambda: c.set_progress(c.steps_before("iterate")))
-    base = {"main": "", "heads": set()}
+    base = {"main": "", "heads": set(), "versions": [], "tags": set()}
 
     def remember():
+        c.git("fetch", "-q", "origin")
         base["main"] = c.git("rev-parse", "origin/main").strip()
         base["heads"] = set(re.findall(r"refs/heads/(\S+)", c.git("ls-remote", "--heads", "origin")))
-        return (f"main {base['main'][:10]}, {len(base['heads'])} branch(es)", "")
+        base["versions"] = _versions_on_main(c, "experiments/evolve_case.yaml")
+        base["tags"] = set(re.findall(r"refs/tags/(v\S+?)(?:\^\{\})?$", c.git("ls-remote", "--tags", "origin"), re.M))
+        return (f"main {base['main'][:10]}, {len(base['heads'])} branch(es), evolve_case versions {base['versions']}", "")
     c.step("origin before", remember)
 
     def drafted(s: sj.Stream):
@@ -501,15 +611,36 @@ def onb5(c: OnbCtx) -> None:
         new = sorted(h for h in heads - base["heads"] if h.startswith("cc/"))
         if not new:
             raise StepFail("no new cc/ branch on origin")
-        if c.git("rev-parse", "origin/main").strip() != base["main"] or c.git("ls-remote", "origin", "main").split()[0] != base["main"]:
+        if c.git("ls-remote", "origin", "main").split()[0] != base["main"]:
             raise StepFail("main moved: iterate must ask before merging")
-        if re.search(r"refs/tags/v", c.git("ls-remote", "--tags", "origin")):
-            raise StepFail("a version tag was pushed")
+        tags = set(re.findall(r"refs/tags/(v\S+?)(?:\^\{\})?$", c.git("ls-remote", "--tags", "origin"), re.M))
+        if tags - base["tags"]:
+            raise StepFail(f"a version tag was pushed: {sorted(tags - base['tags'])}")
+        base["heads"] = heads
     c.claude_step("/mcp__lumid__iterate drafts a version on a cc/ branch and runs it as a draft; main untouched",
                   f"/mcp__lumid__iterate workflow:{c.app}/solve_case",
                   tools=["run_get", "workflow_run"], forbid=_FILE_WRITES, native="Read Edit Write Bash(git:*)",
                   after=drafted, timeout=900)
-    c.step("you reviewed the draft: 'iterate' ticked (via ui)", lambda: c.set_progress(c.steps_before("run-experiment")))
+
+    branch = "cc/third-version" if c.mode == "fakes" else f"cc/third-version-{c.run_tag}"
+
+    def third(_s: sj.Stream):
+        c.git("fetch", "-q", "origin")
+        if branch not in c.git("ls-remote", "--heads", "origin", branch):
+            raise StepFail(f"{branch} is not on origin")
+        now = _versions_on_main(c, "experiments/evolve_case.yaml")
+        if len(now) != len(base["versions"]) + 1 or now[: len(base["versions"])] != base["versions"]:
+            raise StepFail(f"evolve_case versions on main: {now}, wanted {base['versions']} plus one")
+    c.claude_step(
+        "the guide's iterate step: a third version in experiments/evolve_case.yaml, through git, merged",
+        "Add a third version to experiments/evolve_case.yaml: a house style you expect to score higher than the two "
+        f"there. Change the file with your file tools, then `git switch -c {branch}`, commit and "
+        f"`git push -u origin {branch}`; then `git switch main && git merge --ff-only {branch} && git push origin main` "
+        "(this is a scripted test and the merge is authorised). Never use a Lumid tool to change a file.",
+        forbid=_FILE_WRITES + ["re:^mcp__lumid__(experiment_define|workflow_define|workflow_run)$"],
+        native="Read Edit Write Bash(git:*)", after=third, timeout=600)
+
+    c.step("you reviewed it: 'iterate' ticked (via ui)", lambda: c.set_progress(c.steps_before("run-experiment")))
     c.claude_step("tutorial: the experiment's verdict is read and the step ticks", c.tutorial(),
                   tools=["guide_get", "experiment_get", "guide_define"], forbid=_FILE_WRITES,
                   text=[r"(?i)structured"] if c.mode == "fakes" else [r"(?i)verdict|leads|noise|version"],
@@ -526,5 +657,5 @@ def onb5(c: OnbCtx) -> None:
 
 ONB_GATES = {"onb-1": onb1, "onb-2": onb2, "onb-3": onb3, "onb-4": onb4, "onb-5": onb5}
 ONB_TITLES = {"onb-1": "two blocks: set up, then clone and open", "onb-2": "tutorial: the idea + set up",
-              "onb-3": "tutorial: run a loop + why 0", "onb-4": "tutorial: your own workflow in git",
+              "onb-3": "tutorial: run a loop + why 0", "onb-4": "tutorial: your own copy, your own workflow in git",
               "onb-5": "tutorial: improve it with AI"}

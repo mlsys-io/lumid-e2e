@@ -4,6 +4,9 @@
 onboarding stub MCP and a local git remote, so the gate's own checks (tools called, no isError, no MCP file write,
 the git state, the ticks) are what is under test. Each gate has a good script (the gate passes) and a bad one
 that breaks exactly one rule (the gate fails, on that step).
+
+onb-4 plays a newcomer on the publisher's read-only repo: the tutorial offers app_fork, the next turn (you agreed)
+makes it, and everything after pushes to that copy.
 """
 import copy
 import json
@@ -60,20 +63,27 @@ GOOD = {
             {"text": "The grader could not load the patched file: NameError: name 'coeffs' is not defined (line 41). "
                      "Try effort: full, or a Claude token."}]}],
     "onb-4": [
+        {"match": TUT, "actions": [
+            GG, {"tool": "app_get", "args": {"ref": "app:onboarding", "view": "git"}},
+            {"text": "You don't own this app, so you can't push to it. Shall I make your own copy with "
+                     "app_fork ref=app:onboarding?"}]},
+        {"match": "^Yes, I agree", "actions": [
+            {"tool": "app_fork", "args": {"ref": "app:onboarding"}},
+            {"tool": "app_get", "args": {"ref": "app:onboarding", "view": "git"}}, gd("own-copy"),
+            {"text": "Your copy is at https://xp.io/newcomer/onboarding.git. You should now see the app still in My Apps."}]},
         {"match": "copy workflows/solve_case.yaml", "actions": [
             {"bash": "sed -e 's/^id: solve_case/id: my_case/' -e 's/^title: .*/title: \"My consulting case\"/' "
                      "workflows/solve_case.yaml > workflows/my_case.yaml"},
             {"bash": f"git switch -q -c {BR} && git add workflows/my_case.yaml && git commit -qm 'My consulting case' "
                      f"&& git push -q -u origin {BR}"},
-            {"tool": "workflow_run", "args": {"ref": "workflow:onboarding/solve_case", "git_ref": BR, "wait_sec": 600}},
-            {"tool": "run_get", "args": {"ref": "run:onboarding/solve_case@latest"}},
+            {"tool": "workflow_run", "args": {"ref": "workflow:onboarding/my_case", "git_ref": BR, "wait_sec": 600}},
+            {"tool": "run_get", "args": {"ref": "run:onboarding/my_case@latest"}},
             {"bash": f"git switch -q main && git merge -q --ff-only {BR} && git push -q origin main"},
             {"text": "Draft run scored 72; merged."}]},
-        {"match": TUT, "actions": [GG, {"bash": "git status -sb && git ls-remote --heads origin 'cc/*'"}, gd("draft"),
+        {"match": TUT, "actions": [GG, {"bash": "git ls-remote --heads origin 'cc/*'"}, gd("draft"),
                                    {"text": "Your branch is on origin."}]},
         {"match": TUT, "actions": [
-            GG, {"tool": "workflow_run", "args": {"ref": "workflow:onboarding/solve_case", "git_ref": BR, "wait_sec": 600}},
-            {"tool": "run_get", "args": {"ref": "run:onboarding/solve_case@latest"}}, gd("draft-run"),
+            GG, {"tool": "run_get", "args": {"ref": "run:onboarding/my_case@latest"}}, gd("draft-run"),
             {"text": "The run is marked with its branch."}]}],
     "onb-5": [
         {"match": "^/mcp__lumid__iterate workflow:onboarding/solve_case", "actions": [
@@ -87,6 +97,14 @@ GOOD = {
             {"tool": "run_feedback", "args": {"ref": "run:onboarding/solve_case@20261219T120100Z", "verdict": "good",
                                               "note": "numbered pillars"}},
             {"text": "The draft scored 72. Shall I merge cc/numbered-pillars into main?"}]},
+        {"match": "^Add a third version to experiments/evolve_case.yaml", "actions": [
+            {"bash": "git switch -q main && git switch -q -c cc/third-version && printf '%s\\n' '- id: one_line' "
+                     "'  title: One-line answer first' '  about: Lead with the answer in one sentence, then the pillars.' "
+                     "'  inputs: {style: \"Answer in one sentence first, then 3 numbered pillars.\"}' "
+                     ">> experiments/evolve_case.yaml && git commit -qam 'evolve_case: a third version' "
+                     "&& git push -q -u origin cc/third-version"},
+            {"bash": "git switch -q main && git merge -q --ff-only cc/third-version && git push -q origin main"},
+            {"text": "Added one_line as the third version, on cc/third-version, merged into main."}]},
         {"match": TUT, "actions": [
             GG, {"tool": "experiment_get", "args": {"ref": "experiment:onboarding/evolve_case"}}, gd("run-experiment"),
             {"text": "Verdict: structured leads, and the gap is bigger than the noise."}]}],
@@ -140,8 +158,16 @@ def test_onb2_ticking_a_manual_step_fails(tmp_path, monkeypatch):
     assert rc == 1 and "manual" in _fail_line(rep)
 
 
-def test_onb2_guide_cli_line_taken_literally_is_an_error(tmp_path, monkeypatch):
-    # The guide's read-idea line says `agent_get ref=app:onboarding path=ui/idea.md`; agent_get takes `agent`.
+def test_onb2_the_guides_read_idea_line_works_taken_literally(tmp_path, monkeypatch):
+    from cc.tests.test_onb_contracts import STEPS, _tool_call
+    tool, args = _tool_call(STEPS["read-idea"]["cli"])
+    s = _bad("onb-2", 0, lambda a: a.__setitem__(1, {"tool": tool, "args": args}))
+    rc, rep = run_gate("onb-2", s, tmp_path, monkeypatch)
+    assert rc == 0, rep
+
+
+def test_onb2_a_wrong_argument_is_an_error(tmp_path, monkeypatch):
+    # agent_get takes `agent`; a call with `ref` is refused, as FastMCP refuses it.
     s = _bad("onb-2", 0, lambda a: a.__setitem__(1, {"tool": "agent_get", "args": {"ref": "app:onboarding", "path": "ui/idea.md"}}))
     rc, rep = run_gate("onb-2", s, tmp_path, monkeypatch)
     assert rc == 1 and "isError" in _fail_line(rep)
@@ -159,14 +185,49 @@ def test_onb3_answer_without_the_stage_output_fails(tmp_path, monkeypatch):
     assert rc == 1 and "why did my polar_express run score 0" in _fail_line(rep)
 
 
+def test_onb4_forking_before_you_agree_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 0, lambda a: a.insert(2, {"tool": "app_fork", "args": {"ref": "app:onboarding"}}))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "offers app_fork" in _fail_line(rep) and "app_fork" in _fail_line(rep)
+
+
+def test_onb4_without_your_own_copy_the_push_is_refused(tmp_path, monkeypatch):
+    s = _bad("onb-4", 1, lambda a: a.pop(0))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "you agree" in _fail_line(rep) and "app_fork" in _fail_line(rep)
+    assert "isn't yours" in rep   # and every push after it goes to the publisher's repo, which refuses it
+
+
+def test_onb4_running_solve_case_instead_of_my_case_fails(tmp_path, monkeypatch):
+    def swap(a):
+        a[2]["args"]["ref"] = "workflow:onboarding/solve_case"
+    s = _bad("onb-4", 2, swap)
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "my_case" in _fail_line(rep)
+
+
+def test_onb4_tutorial_must_check_ls_remote(tmp_path, monkeypatch):
+    s = _bad("onb-4", 3, lambda a: a.__setitem__(1, {"bash": "git status -sb"}))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "never ran git ls-remote" in rep
+
+
+def test_onb4_draft_run_of_an_unpushed_branch_is_refused(tmp_path, monkeypatch):
+    def unpushed(a):
+        a[1]["bash"] = a[1]["bash"].replace(f" && git push -q -u origin {BR}", "")
+    s = _bad("onb-4", 2, unpushed)
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "push it first" in rep
+
+
 def test_onb4_without_the_merge_fails(tmp_path, monkeypatch):
-    s = _bad("onb-4", 0, lambda a: a.pop(4))
+    s = _bad("onb-4", 2, lambda a: a.pop(4))
     rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
     assert rc == 1 and "merge did not land" in rep
 
 
 def test_onb4_run_on_main_is_not_a_draft(tmp_path, monkeypatch):
-    s = _bad("onb-4", 0, lambda a: a[2]["args"].pop("git_ref"))
+    s = _bad("onb-4", 2, lambda a: a[2]["args"].pop("git_ref"))
     rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
     assert rc == 1 and "git_ref" in rep
 
@@ -178,29 +239,10 @@ def test_onb5_merging_without_asking_fails(tmp_path, monkeypatch):
     assert rc == 1 and "main moved" in rep
 
 
-def test_onb5_iterate_on_the_experiment_ref_is_refused(tmp_path, monkeypatch):
-    # The guide's iterate step says `/mcp__lumid__iterate experiment:onboarding/evolve_case`; #269's iterate takes a
-    # workflow ref, so the CLI would stop at the prompt. A gate driven by the guide's own line fails.
-    from cc.lib import onb
-    monkeypatch.setattr(onb, "onb5", _iterate_on_experiment(onb.onb5))
-    monkeypatch.setitem(G.ONB_GATES, "onb-5", onb.onb5)
-    s = copy.deepcopy(GOOD["onb-5"])
-    s[0]["match"] = "^/mcp__lumid__iterate"
+def test_onb5_a_third_version_not_merged_fails(tmp_path, monkeypatch):
+    s = _bad("onb-5", 1, lambda a: a.pop(1))
     rc, rep = run_gate("onb-5", s, tmp_path, monkeypatch)
-    assert rc == 1 and "expected a workflow ref" in rep
-
-
-def _iterate_on_experiment(orig):
-    def patched(c):
-        real = c.claude_step
-
-        def step(name, prompt, **kw):
-            if prompt.startswith("/mcp__lumid__iterate"):
-                prompt = f"/mcp__lumid__iterate experiment:{c.app}/evolve_case"
-            return real(name, prompt, **kw)
-        c.claude_step = step
-        return orig(c)
-    return patched
+    assert rc == 1 and "plus one" in _fail_line(rep)
 
 
 def test_gate_cli_names(capsys):

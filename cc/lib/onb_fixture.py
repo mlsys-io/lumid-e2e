@@ -2,9 +2,9 @@
 
 The app (xp.io onboarding, layout v2) is the source of truth. Refresh the copy with
 
-    python3 -m cc.lib.onb_fixture /proj/onboarding-work/app-repo
+    python3 -m cc.lib.onb_fixture /proj/onboarding-work/app-repo [<commit>]
 
-which copies FILES and writes guide/lumid-101.json (the guide as JSON, for the Playwright spec and for a
+(with a commit: from `git archive <commit>` of that checkout, not its working tree), which copies FILES and writes guide/lumid-101.json (the guide as JSON, for the Playwright spec and for a
 Python without PyYAML). cc/tests/test_onb_fixture.py fails when the copy drifts from the app checkout.
 """
 from __future__ import annotations
@@ -63,8 +63,29 @@ def guide_steps(guide: dict) -> list[tuple[dict, dict]]:
     return [(ch, st) for ch in guide.get("chapters") or [] for st in ch.get("steps") or []]
 
 
-def sync(src: Path) -> list[str]:
-    """Copy FILES from an app checkout into the fixture and rewrite the JSON guide. Returns what changed."""
+def sync(src: Path, commit: str = "") -> list[str]:
+    """Copy FILES from an app checkout (or one commit of it) into the fixture and rewrite the JSON guide.
+    Returns what changed."""
+    if commit:
+        import tarfile
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="onb-fixture-") as tmp:
+            tar = subprocess.run(["git", "-C", str(src), "archive", commit, "--", *FILES],
+                                 capture_output=True, check=True).stdout
+            out = Path(tmp) / "src"
+            out.mkdir()
+            tar_path = Path(tmp) / "app.tar"
+            tar_path.write_bytes(tar)
+            with tarfile.open(tar_path) as t:
+                t.extractall(out, filter="data")
+            sha = subprocess.run(["git", "-C", str(src), "rev-parse", commit + "^{commit}"],
+                                 capture_output=True, text=True, check=True).stdout.strip()
+            return _sync(out, sha)
+    sha = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return _sync(src, sha)
+
+
+def _sync(src: Path, sha: str) -> list[str]:
     changed = []
     for rel in FILES:
         a, b = src / rel, FIXTURE / rel
@@ -75,7 +96,6 @@ def sync(src: Path) -> list[str]:
     g = _yaml_load((FIXTURE / "guide" / f"{GUIDE}.yaml").read_text())
     (FIXTURE / "guide" / f"{GUIDE}.json").write_text(json.dumps(g, indent=1, ensure_ascii=False) + "\n")
     (FIXTURE / "app.json").write_text(json.dumps(app_summary(FIXTURE), indent=1, ensure_ascii=False) + "\n")
-    sha = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     (FIXTURE / "SOURCE.json").write_text(json.dumps(
         {"app": "onboarding", "repo": "xp.io onboarding (layout v2)", "commit": sha, "files": FILES}, indent=1) + "\n")
     return changed
@@ -106,4 +126,5 @@ def app_summary(root: Path = FIXTURE) -> dict:
 
 
 if __name__ == "__main__":
-    print("\n".join(sync(Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_SRC)) or "no change")
+    src = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_SRC
+    print("\n".join(sync(src, sys.argv[2] if len(sys.argv) > 2 else "")) or "no change")

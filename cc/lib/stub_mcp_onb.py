@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Stub lumid MCP server (stdio) for the onboarding gates (onb-1..onb-5) in --fakes mode.
 
-It mirrors what LumidOS #269 (onb/os-mcp, ed3fdd8) serves for the onboarding tutorial:
+It mirrors what LumidOS #269 (onb/os-mcp, f2239fc) serves for the onboarding tutorial:
   - the tools the guide's `cli` lines and the tutorial prompt name, with the REAL parameter names, so a call
     with a wrong argument fails here as it would there (FastMCP validates arguments; an error dict becomes
     an `isError` result whose text starts with "error: ");
+  - app_fork (a newcomer's own copy of an app they don't own, so they can push) and app_get view=git with
+    is_owner, over a fake xp.io that is a folder of bare repos (STUB_XP_ROOT; https://xp.io/<x> is <root>/<x>);
+  - draft runs (workflow_run git_ref=) read the workflow from that branch of the caller's repo, and are refused
+    when the branch or the file is not there, as a real draft run would be;
   - guide_get / guide_define with #269's output shape, reading guide/<guide>.yaml from the installed copy
     (STUB_APP_DIR) and keeping progress in STUB_STATE (a JSON file, so it survives across claude runs);
   - the prompts open / status / iterate / compare / tutorial, with #269's text (iterate takes a WORKFLOW ref
@@ -12,12 +16,15 @@ It mirrors what LumidOS #269 (onb/os-mcp, ed3fdd8) serves for the onboarding tut
 It also lists `app_push`, a file-writing tool the real server has, so "no file-writing MCP call" is a real
 check: the stub logs the call and answers ok, and the gate fails on it.
 
-Never writes a file except STUB_STATE and the append-only call log (STUB_CALL_LOG), both outside the repo.
-Env: STUB_APP (default onboarding), STUB_APP_DIR, STUB_STATE, STUB_CALL_LOG, STUB_CLONE_URL.
+Never writes a file except STUB_STATE, the append-only call log (STUB_CALL_LOG) and, for app_fork, the fork's
+bare repo under STUB_XP_ROOT (the fake xp.io), all outside the clone.
+Env: STUB_APP (default onboarding), STUB_APP_DIR, STUB_STATE, STUB_CALL_LOG, STUB_CLONE_URL (the repo the caller's
+install comes from), STUB_IS_OWNER (1|0, default 1), STUB_USER (the caller's xp.io handle), STUB_XP_ROOT.
 """
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import datetime, timezone
 
@@ -26,6 +33,9 @@ APP_DIR = os.environ.get("STUB_APP_DIR", "")
 STATE = os.environ.get("STUB_STATE", "")
 LOG = os.environ.get("STUB_CALL_LOG", "")
 CLONE_URL = os.environ.get("STUB_CLONE_URL", f"https://xp.io/owner/{APP}.git")
+IS_OWNER = os.environ.get("STUB_IS_OWNER", "1") != "0"
+USER = os.environ.get("STUB_USER", "newcomer")
+XP_ROOT = os.environ.get("STUB_XP_ROOT", "")
 STUDIO = "https://lum.id/studio/apps/" + APP
 SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 REF = re.compile(r"^(app|workflow|run|experiment):([a-z0-9][a-z0-9_-]*)(?:/([a-z0-9][a-z0-9_-]*))?(?:@(\S+))?(?:#(\S+))?$")
@@ -64,6 +74,9 @@ TOOLS = {
     "app_get": ("Read one app. view=detail|git|files|history|diff.",
                 S({"ref": "string", "view": "string", "folder": "string", "branch": "string", "sha": "string",
                    "limit": "integer"}, ["ref"])),
+    "app_fork": ("Make your own copy of an app you installed but do not own, so you can change it. Your copy's "
+                 "clone_url (app_get view=git) is then yours to push to.",
+                 S({"ref": "string", "name": "string"}, ["ref"])),
     "agent_get": ("Read a file from an installed app, or list one of its directories.",
                   S({"agent": "string", "path": "string"}, ["agent"])),
     "app_push": ("Push local bundle changes to an already-published xp.io repo.",
@@ -114,6 +127,28 @@ def hints(*lines):
 def table(head, rows):
     return "\n".join(["| " + " | ".join(head) + " |", "|" + "---|" * len(head)] +
                      ["| " + " | ".join(str(c) for c in r) + " |" for r in rows])
+
+
+# ── the caller's repo on the fake xp.io ───────────────────────────────────────
+
+def repo_of(st: dict) -> tuple[str, bool]:
+    """(clone_url, is_owner) of the caller's install: the env's, until app_fork gives them their own."""
+    return st.get("clone_url", CLONE_URL), st.get("is_owner", IS_OWNER)
+
+
+def bare_path(url: str) -> str:
+    if not XP_ROOT or not url.startswith("https://xp.io/"):
+        return ""
+    return os.path.join(XP_ROOT, url[len("https://xp.io/"):])
+
+
+def git_at(url: str, *args: str) -> str | None:
+    """`git <args>` in the bare repo behind url; None when it fails (no repo, no such ref or file)."""
+    bare = bare_path(url)
+    if not bare or not os.path.isdir(bare):
+        return None
+    p = subprocess.run(["git", "--git-dir", bare, *args], capture_output=True, text=True)
+    return p.stdout if p.returncode == 0 else None
 
 
 # ── the app's files ───────────────────────────────────────────────────────────
@@ -171,9 +206,9 @@ def workflow_ids() -> set:
     return {f[:-5] for f in os.listdir(d) if f.endswith(".yaml")} if os.path.isdir(d) else set()
 
 
-def stages_of(wf: str) -> list:
-    txt = read_app_file(f"workflows/{wf}.yaml") or ""
-    spec = _yaml(txt) or {}
+def stages_of(wf: str, txt: str | None = None) -> list:
+    txt = read_app_file(f"workflows/{wf}.yaml") if txt is None else txt
+    spec = _yaml(txt or "") or {}
     chain = (spec.get("steps") or {}).get("workflows") if isinstance(spec.get("steps"), dict) else None
     return [{"id": s.get("id"), "module": s.get("module")} for s in chain or [] if isinstance(s, dict)]
 
@@ -185,11 +220,11 @@ SAID = {  # one plain line per stage, what a finished run of each example says
 }
 
 
-def new_run(st: dict, wf: str, git_ref: str, args: dict) -> dict:
+def new_run(st: dict, wf: str, git_ref: str, args: dict, spec_text: str | None = None, sha: str = "") -> dict:
     st["seq"] = st.get("seq", 0) + 1
     ts = f"20261219T12{st['seq']:02d}00Z"
     stages = []
-    for s in stages_of(wf):
+    for s in stages_of(wf, spec_text):
         row = {"loop": s["id"], "status": "done"}
         if s.get("module"):
             row.update(measurement=s["module"], metrics={"score": 72}, why="covered 3 of 4 keypoints; the final figure is right")
@@ -197,7 +232,7 @@ def new_run(st: dict, wf: str, git_ref: str, args: dict) -> dict:
             row["summary"] = SAID.get(s["id"], "done")
         stages.append(row)
     run = {"ref": f"run:{APP}/{wf}@{ts}", "workflow": wf, "ts": ts, "state": "succeeded", "git_ref": git_ref or "main",
-           "sha": "b" * 40 if git_ref else "a" * 40, "args": args or {}, "stages": stages,
+           "sha": sha or ("b" * 40 if git_ref else "a" * 40), "args": args or {}, "stages": stages,
            "metrics": {"score": 72} if stages else {"checks_passed": 4}, "cost_usd": 0.02, "duration_s": 171}
     st["runs"].append(run)
     return run
@@ -262,6 +297,31 @@ def guide_define(st, app, guide, step, done=True):
     return {"app": app, "guide": guide, "step": step, "done": bool(done), "steps": st["progress"]}
 
 
+def app_fork(st, ref, name=""):
+    """#269 sdk/ops/apps.app_fork over identity POST /me/apps/:app/fork: copy the app's repo into the caller's
+    account and install the copy under the same name (or `name`). 409 (the copy exists) converges."""
+    app = ref[4:] if ref.startswith("app:") else ref.strip()
+    if not SLUG.match(app or ""):
+        raise ToolError("ref must be app:<app>, e.g. app:onboarding")
+    name = (name or "").strip()
+    if name and not SLUG.match(name):
+        raise ToolError("name must be a lowercase id like 'my-onboarding'")
+    if app != APP:
+        raise ToolError(f"not found — no app {app!r} is installed (you have {APP})")
+    url, owner = repo_of(st)
+    mine = f"https://xp.io/{USER}/{name or app}.git"
+    if not owner and XP_ROOT:
+        src, dst = bare_path(url), bare_path(mine)
+        if not os.path.isdir(dst):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            p = subprocess.run(["git", "clone", "-q", "--bare", src, dst], capture_output=True, text=True)
+            if p.returncode:
+                raise ToolError(f"fork failed: {p.stderr.strip()[-200:]}")
+        st["clone_url"], st["is_owner"] = mine, True
+    return {"ok": True, "fork": f"{USER}/{name or app}", "installing": True,
+            "next": f"app_get ref=app:{name or app} view=git, then clone the clone_url it gives"}
+
+
 def call(st: dict, name: str, a: dict):
     if name not in TOOLS:
         raise ToolError(f"unknown tool {name}")
@@ -298,12 +358,23 @@ def call(st: dict, name: str, a: dict):
         return table(["ref", "state", "last run", "ts"], rows) + hints(f"run_get(ref=\"run:{APP}/solve_case@latest\")")
     if name == "workflow_run":
         r = parse_ref(a["ref"], ("workflow", "experiment"))
-        if r["kind"] == "workflow" and r["id"] not in workflow_ids():
+        git_ref = a.get("git_ref", "")
+        wf = r["id"] if r["kind"] == "workflow" else st["experiments"].get(r["id"], {}).get("workflow", "solve_case")
+        spec_text, sha = None, ""
+        url, _ = repo_of(st)
+        if git_ref and bare_path(url):
+            # A draft run reads the workflow from the branch on the caller's repo, as the scheduler's checkout does.
+            sha = (git_at(url, "rev-parse", "--verify", "-q", f"refs/heads/{git_ref}") or "").strip()
+            if not sha:
+                raise ToolError(f"not found — no branch {git_ref} on {url}; push it first (git push -u origin {git_ref})")
+            spec_text = git_at(url, "show", f"{sha}:workflows/{wf}.yaml")
+            if spec_text is None:
+                raise ToolError(f"not found — no workflows/{wf}.yaml on {git_ref}")
+        elif r["kind"] == "workflow" and r["id"] not in workflow_ids():
             raise ToolError(f"not found — no workflow {r['id']} in {APP}")
         if a.get("dry_run"):
-            return f"dry run ok ({a.get('git_ref') or 'main'})"
-        wf = r["id"] if r["kind"] == "workflow" else st["experiments"].get(r["id"], {}).get("workflow", "solve_case")
-        run = new_run(st, wf, a.get("git_ref", ""), a.get("args") or {})
+            return f"dry run ok ({git_ref or 'main'})"
+        run = new_run(st, wf, git_ref, a.get("args") or {}, spec_text, sha)
         if not a.get("wait_sec"):
             run["state"] = "queued"
         return run_view(run, "summary")
@@ -355,9 +426,14 @@ def call(st: dict, name: str, a: dict):
     if name == "app_get":
         r = parse_ref(a["ref"], ("app",))
         if a.get("view") == "git":
-            return json.dumps({"app": r["app"], "clone_url": CLONE_URL, "default_branch": "main", "head_sha": "a" * 40,
-                               "published_version": "0.2.0"}, indent=1)
+            url, owner = repo_of(st)
+            head = (git_at(url, "rev-parse", "refs/heads/main") or "a" * 40).strip()
+            return json.dumps({"ref": f"app:{r['app']}", "app": r["app"], "owner": url.split("/")[-2],
+                               "is_owner": owner, "clone_url": url, "default_branch": "main", "head_sha": head,
+                               "published_version": "0.2.0", "next": f"git clone {url} && cd {r['app']}"}, indent=1)
         return json.dumps({"app": r["app"], "installed": True, "version": "0.2.0", "workflows": sorted(workflow_ids())}, indent=1)
+    if name == "app_fork":
+        return json.dumps(app_fork(st, a["ref"], a.get("name", "")), indent=1)
     if name == "agent_get":
         if a["agent"] != APP:
             raise ToolError("agent must be an installed app's name, e.g. 'quant-research'")
@@ -397,6 +473,8 @@ def prompt_text(name: str, args: dict) -> str:
 If it says the app is not installed, tell me to install {app} from the Studio marketplace and stop. \
 If every step is done, congratulate me, suggest /mcp__lumid__status, and stop.
 2. Take the current step only. Say its `say` text in plain words; if it has `show`, tell me where to look in Studio.
+   Before the first step that clones or pushes git: app_get ref=app:{app} view=git. If is_owner is false, \
+say I need my own copy to push to, and offer app_fork ref=app:{app}; make it only after I agree.
 3. Do its `cli` line. A Lumid tool call (`<tool> key=value ...`): make that call and sum up the result in a few lines. \
 A shell or git command: show it and ask me before you run it.
 4. Check its `done_when` before ticking it:
@@ -404,7 +482,7 @@ A shell or git command: show it and ask me before you run it.
    run_succeeded / run_scored / stage_seen: <wf> -> run_get ref=run:{app}/<wf>@latest has succeeded / has a score / shows that stage
    draft_run: <wf> -> run_get ref=run:{app}/<wf>@latest ran from a cc/* git ref
    experiment_verdict: <exp> -> experiment_get ref=experiment:{app}/<exp> has a verdict
-   git_pushed: <glob> -> `git status -sb` shows nothing unpushed and a commit touching <glob> is on origin
+   git_pushed: <glob> -> a branch matching <glob> is on origin (`git ls-remote --heads origin '<glob>'`)
    cc_token_exists -> holds: you are reaching me through the lumid MCP with my token
    manual -> ask me whether I did it
    If it does not hold yet, say what is missing and stop; do not tick it.

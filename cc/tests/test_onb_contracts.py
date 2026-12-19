@@ -2,11 +2,13 @@
 tutorial and tools (LumidOS #269), and the copies this repo keeps.
 
 A known mismatch is a strict xfail naming it: when it is fixed the test XPASSes, fails, and the mark goes.
+(The guide/MCP ones found in the first review are fixed: app guide e685055, LumidOS #269 f2239fc.)
 Drift tests compare with local checkouts and skip when they are absent:
   CC_ONB_APP_SRC   the onboarding app checkout          (default /proj/onboarding-work/app-repo)
   CC_UI_ROOT       lumid-auth-ui at #698 (onb/ui)        (default /proj/lumid_ui-wt-onb-ui)
   CC_LUMIDOS_ROOT  LumidOS at #269 (onb/os-mcp)          (default /proj/lumidos-wt-onb-mcp)
 """
+import ast
 import importlib.util
 import json
 import os
@@ -70,18 +72,50 @@ def test_studio_builtin_guide_and_targets_match():
 @pytest.mark.skipif(not (OS_ROOT / "tests/golden/prompts/tutorial_default.txt").is_file(),
                     reason="no LumidOS #269 checkout (CC_LUMIDOS_ROOT)")
 def test_stub_tutorial_prompt_is_269s():
+    """Word for word, including the app_get view=git / app_fork line and git_pushed as a branch on origin."""
     assert stub.prompt_text("tutorial", {}) == (OS_ROOT / "tests/golden/prompts/tutorial_default.txt").read_text()
     custom = (OS_ROOT / "tests/golden/prompts/tutorial_custom.txt").read_text()
     assert stub.prompt_text("tutorial", {"app": "mlsys-research", "guide": "tour-2"}) == custom
 
 
+@pytest.mark.skipif(not (OS_ROOT / "sdk/ops").is_dir(), reason="no LumidOS #269 checkout (CC_LUMIDOS_ROOT)")
+def test_stub_tools_take_269s_parameters():
+    """Each stub tool's parameters are a subset of the #269 function's, with the same required ones, so a call the
+    stub accepts is one the real server accepts. (`format` is the MCP layer's, not the function's.)"""
+    defs = {}
+    for f in sorted((OS_ROOT / "sdk/ops").glob("*.py")):
+        for n in ast.parse(f.read_text()).body:
+            if isinstance(n, ast.FunctionDef) and n.name in stub.TOOLS:
+                a = n.args
+                req = [x.arg for x in a.args[: len(a.args) - len(a.defaults)]]
+                defs[n.name] = ({x.arg for x in a.args + a.kwonlyargs}, set(req))
+    assert set(stub.TOOLS) <= set(defs), f"not in #269: {sorted(set(stub.TOOLS) - set(defs))}"
+    for name, (_, schema) in stub.TOOLS.items():
+        params, req = defs[name]
+        assert set(schema["properties"]) - {"format"} <= params, name
+        assert set(schema["required"]) == req, name
+
+
 # ── the guide's own shape, against Studio ─────────────────────────────────────
 
 def test_targets_and_done_kinds_are_studios():
+    pages = {p["id"] for p in json.loads((FIXTURE / "app.json").read_text())["pages"]}
     for sid, st in STEPS.items():
         (kind,) = st["done_when"]
         assert kind in DONE_KINDS, sid
-        assert (st.get("show") or {}).get("target", "workflow.run") in GUIDE_TARGETS, sid
+        show = st.get("show")
+        if show is None:
+            continue
+        assert show.get("target") or show.get("page"), f"{sid}: show names neither a control nor a page"
+        if show.get("target"):
+            assert show["target"] in GUIDE_TARGETS, sid
+        if show.get("page"):
+            assert show["page"] in pages, f"{sid}: no app page {show['page']!r}"
+
+
+def test_read_idea_links_to_its_page_and_rings_nothing():
+    # Was show.target guide.resume, which is drawn only while the rail is hidden (fixed in the app, e685055).
+    assert STEPS["read-idea"]["show"] == {"page": "idea"}
 
 
 def test_four_examples_are_four_stage_chains_ending_in_a_measurement():
@@ -105,38 +139,67 @@ def _tool_call(cli: str):
     return head, args
 
 
-KNOWN_BAD_CLI = {
-    "read-idea": "agent_get takes `agent` (an app name), not `ref`: the guide says `agent_get ref=app:onboarding ...`",
-    "run-polar": "workflow_run takes `args`, not `inputs`: the guide says `inputs={\"effort\":\"quick\"}`",
-}
-
-
 @pytest.mark.parametrize("sid", [s for s, st in STEPS.items() if _tool_call(st["cli"])])
-def test_cli_line_is_a_valid_tool_call(sid, request):
-    if sid in KNOWN_BAD_CLI:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=KNOWN_BAD_CLI[sid]))
+def test_cli_line_is_a_valid_tool_call(sid):
+    # read-idea (agent_get agent=) and run-polar (workflow_run args=) were wrong before e685055.
     tool, args = _tool_call(STEPS[sid]["cli"])
     props = stub.TOOLS[tool][1]["properties"]
     assert set(args) <= set(props), f"{tool} has no {sorted(set(args) - set(props))}"
     assert all(r in args for r in stub.TOOLS[tool][1]["required"])
 
 
-@pytest.mark.xfail(strict=True, reason="#269's iterate prompt takes a workflow ref; the guide's iterate step passes "
-                                       "experiment:onboarding/evolve_case (and says it edits experiments/evolve_case.yaml)")
-def test_iterate_step_slash_command_is_accepted():
-    m = re.match(r"^/mcp__lumid__(\w+)\s+(\S+)$", STEPS["iterate"]["cli"])
-    stub.prompt_text(m.group(1), {"ref": m.group(2)})
+def test_tool_cli_lines_run_against_the_stub(tmp_path, monkeypatch):
+    """Every Lumid tool line of the guide, called as written against the stub: none is an error."""
+    from cc.lib.onb import EVOLVE_CASE
+    st = {"progress": {}, "runs": [], "experiments": {"evolve_case": EVOLVE_CASE}, "seq": 0}   # as if it ran
+    monkeypatch.setattr(stub, "APP_DIR", str(FIXTURE))
+    for sid, step in STEPS.items():
+        call = _tool_call(step["cli"])
+        # in guide order, so each run is there before the steps that read it; a draft run (git_ref) and the fork
+        # need the fake xp.io: the onb-4 gate covers those
+        if call and call[0] != "app_fork" and "git_ref" not in call[1]:
+            stub.call(st, *call)
 
 
-@pytest.mark.xfail(strict=True, reason="Studio reads git_pushed as a BRANCH glob (guide.ts globMatch on pushed branch "
-                                       "names); #269's tutorial checks 'a commit touching <glob>' (a path)")
+def test_slash_command_cli_lines_are_accepted():
+    for sid, st in STEPS.items():
+        if st["cli"].startswith("/mcp__lumid__"):
+            m = re.match(r"^/mcp__lumid__(\w+)\s*(\S*)$", st["cli"])
+            assert m, sid
+            stub.prompt_text(m.group(1), {"ref": m.group(2)} if m.group(2) else {})
+
+
+def test_iterate_step_is_a_git_change_to_the_experiment_file():
+    # Was `/mcp__lumid__iterate experiment:onboarding/evolve_case`, which #269 refuses (workflow refs only).
+    st = STEPS["iterate"]
+    assert not st["cli"].startswith("/mcp__lumid__iterate")
+    assert "experiments/evolve_case.yaml" in st["say"] and "git" in st["say"]
+
+
+def test_iterate_prompt_still_takes_only_workflow_refs():
+    with pytest.raises(ValueError, match="expected a workflow ref"):
+        stub.prompt_text("iterate", {"ref": "experiment:onboarding/evolve_case"})
+
+
+def test_own_copy_opens_the_git_chapter_with_app_fork():
+    implement = next(ch for ch in GUIDE_DOC["chapters"] if ch["id"] == "implement")
+    first = implement["steps"][0]
+    assert first["id"] == "own-copy" and first["done_when"] == {"manual": True}
+    assert _tool_call(first["cli"]) == ("app_fork", {"ref": "app:onboarding"})
+    text = stub.prompt_text("tutorial", {})
+    assert "app_get ref=app:onboarding view=git" in text and "only after I agree" in text
+
+
 def test_tutorial_reads_git_pushed_as_a_branch_glob():
+    # Studio matches git_pushed against pushed BRANCH names (guide.ts globMatch); #269 f2239fc says the same.
     rule = next(ln for ln in stub.prompt_text("tutorial", {}).splitlines() if "git_pushed" in ln)
-    assert "branch" in rule
+    assert "branch matching" in rule and "git ls-remote --heads origin" in rule
 
 
-def test_draft_step_names_a_cc_branch_and_draft_run_runs_at_it():
-    br = STEPS["draft"]["done_when"]["git_pushed"]
-    assert br == "cc/*"
-    assert "git_ref=cc/my-first-workflow" in STEPS["draft-run"]["cli"]
-    assert STEPS["draft-run"]["done_when"] == {"draft_run": "solve_case"}
+def test_draft_step_names_a_cc_branch_and_draft_run_runs_my_case_at_it():
+    assert STEPS["draft"]["done_when"]["git_pushed"] == "cc/*"
+    assert "workflows/my_case.yaml" in STEPS["draft"]["say"] and "id my_case" in STEPS["draft"]["say"]
+    branch = re.search(r"git switch -c (\S+)", STEPS["draft"]["cli"]).group(1)
+    assert STEPS["draft-run"]["done_when"] == {"draft_run": "my_case"}
+    tool, args = _tool_call(STEPS["draft-run"]["cli"])
+    assert (tool, args["ref"], args["git_ref"]) == ("workflow_run", "workflow:onboarding/my_case", branch)
