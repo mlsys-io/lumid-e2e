@@ -5,8 +5,8 @@ about: An AI chemist works out how a real reaction happens, using a machine-lear
   lends the run. A separate grader scores its answer with the benchmark's own checks. About 20-40 minutes.
 notes: |
   Observe fetches one reaction from EurekaBench (multi-step-9) at a pinned commit. Hypothesize guesses the
-  mechanism before computing anything. Act gives the agent the AIMNet2-rxn simulator in a GPU sandbox: it has no
-  shell, only the simulator's 14 commands, and it writes mechanism.json. Analyze is a measurement: EurekaBench's
+  mechanism before computing anything. Act borrows a third of a GPU from lum.id and starts the AIMNet2-rxn
+  simulator inside it. The agent has no shell, only the simulator's 14 commands, and it writes mechanism.json. Analyze is a measurement: EurekaBench's
   evaluator scores six checks (PA1-PA6) in a separate sandbox the agent never saw.
   This one is hard: the reaction has an intermediate, and even a perfect agent rarely scores full marks on barriers
   with this simulator. More `turns` and `minutes` give the agent more room.

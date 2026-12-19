@@ -5,7 +5,7 @@
 name: onboarding
 kind: agent
 fork_of: null
-version: "0.2.0"
+version: "0.2.17"
 title: "Learn Lumid: your first AI scientist"
 display_name: "Learn Lumid: your first AI scientist"
 summary: "A guided tour for newcomers. Run four research loops (a consulting case, faster code, a trading signal
@@ -63,7 +63,7 @@ datasets:
   mount_at: data/seed
   description: 50 consulting cases with answer keys (example 1)
 
-# Services this app uses from other apps: Quant Research's backtester scores example 3.
+# Services this app uses from other apps: Quant Research's backtester, which grade_tweets asks (example 3).
 services:
   backtest: {use: quant-research.backtest}
 
@@ -80,7 +80,7 @@ modules:
     answer: the answer text, when it is short
     answer_artifact: the artifact id holding the answer, when it is long
     final_number: the answer's final figure in base units (numbers questions)
-  limits: {memory: 1Gi, timeout_s: 600}
+  limits: {timeout_s: 600}
   share: you
 - id: grade_polar
   title: polar_express grader
@@ -90,7 +90,7 @@ modules:
   inputs:
     patch: the patch text, when it is short
     patch_artifact: the artifact id holding the patch, when it is long
-  limits: {memory: 1Gi, timeout_s: 1800}
+  limits: {timeout_s: 1800}
   share: you
 - id: grade_chem
   title: Reaction mechanism grader
@@ -99,7 +99,18 @@ modules:
   inputs:
     mechanism: the mechanism JSON, when it is short
     mechanism_artifact: the artifact id holding it, when it is long
-  limits: {memory: 2Gi, timeout_s: 1800}
+  limits: {timeout_s: 1800}
+  share: you
+- id: grade_tweets
+  title: Trading signal grader
+  about: Has Quant Research's backtester replay a strategy on the real Kalshi tape, and the control that ignores
+    the tweets on the same day. Answers the profit in dollars, split into trading and settlement. Higher is better.
+  command: commands/grade_tweets.py:run
+  inputs:
+    strategy: the strategy object (dsl, symbol, until, window_secs)
+    symbol: the market to replay
+    name: the strategy's name
+  limits: {timeout_s: 1800}
   share: you
 
 # Easiest first: the order Studio lists them in.
