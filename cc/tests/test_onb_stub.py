@@ -88,7 +88,7 @@ def test_runs_and_drafts(rpc):
     assert not err and "| cc/x |" in txt and '"module"' not in txt and "grade_case" in txt
     err, txt = rpc.tool("run_get", ref="run:onboarding/solve_case@latest")
     assert not err and '"ref": "cc/x"' in txt and '"measurement": "grade_case"' in txt
-    calls = [json.loads(ln)["tool"] for ln in rpc.log.read_text().splitlines()]
+    calls = [json.loads(ln)["tool"] for ln in rpc.log.read_text().splitlines() if '"tool"' in ln]
     assert calls == ["workflow_run", "run_get"]
 
 
@@ -157,5 +157,25 @@ def test_draft_run_reads_the_branch(tmp_path):
         assert not err and "grade_case" in txt and sha in txt
         err, txt = r.tool("workflow_run", ref="workflow:onboarding/check_setup", git_ref="cc/x", wait_sec=60)
         assert err and "no workflows/check_setup.yaml on cc/x" in txt
+    finally:
+        r.close()
+
+
+def _identity_reads(log: Path) -> list:
+    return [(x["identity"], x["path"]) for x in map(json.loads, log.read_text().splitlines()) if "identity" in x]
+
+
+def test_guide_is_read_from_the_route_studio_reads(rpc):
+    # Finding 9, fixed in #269 e6534a8: guide_get and Studio's rail both read GET /me/apps/:app/files.
+    assert not rpc.tool("guide_get", **A)[0]
+    assert _identity_reads(rpc.log) == [("GET /me/apps/onboarding/files", "guide/lumid-101.yaml")]
+
+
+def test_guide_falls_back_to_the_bundle_on_an_older_identity(tmp_path):
+    r = Rpc(tmp_path, STUB_FILES_ROUTE="0")
+    try:
+        assert not r.tool("guide_get", **A)[0]
+        assert [route for route, _ in _identity_reads(r.log)] == ["GET /me/apps/onboarding/files",
+                                                                  "GET /me/apps/onboarding/bundle"]
     finally:
         r.close()

@@ -1,7 +1,7 @@
 {
  "app": "onboarding",
  "repo": "xp.io onboarding (layout v2)",
- "commit": "e6850552874d02dd3bfe875421ced9fadc1037aa",
+ "commit": "dfe4452de4b01635818eabe75345d8f415d20e14",
  "files": [
   ".xpcloud.yaml",
   "CLAUDE.md",

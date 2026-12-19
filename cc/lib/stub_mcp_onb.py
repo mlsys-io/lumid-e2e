@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stub lumid MCP server (stdio) for the onboarding gates (onb-1..onb-5) in --fakes mode.
 
-It mirrors what LumidOS #269 (onb/os-mcp, f2239fc) serves for the onboarding tutorial:
+It mirrors what LumidOS #269 (onb/os-mcp, e6534a8) serves for the onboarding tutorial:
   - the tools the guide's `cli` lines and the tutorial prompt name, with the REAL parameter names, so a call
     with a wrong argument fails here as it would there (FastMCP validates arguments; an error dict becomes
     an `isError` result whose text starts with "error: ");
@@ -10,7 +10,9 @@ It mirrors what LumidOS #269 (onb/os-mcp, f2239fc) serves for the onboarding tut
   - draft runs (workflow_run git_ref=) read the workflow from that branch of the caller's repo, and are refused
     when the branch or the file is not there, as a real draft run would be;
   - guide_get / guide_define with #269's output shape, reading guide/<guide>.yaml from the installed copy
-    (STUB_APP_DIR) and keeping progress in STUB_STATE (a JSON file, so it survives across claude runs);
+    (STUB_APP_DIR) the way #269 reads it from identity: GET /me/apps/:app/files (the route Studio's rail reads),
+    and /bundle only when that answers 400 (an identity without #363; STUB_FILES_ROUTE=0). Each identity read
+    is logged as {"identity": "GET <route>", "path": ...} in STUB_CALL_LOG and keeping progress in STUB_STATE (a JSON file, so it survives across claude runs);
   - the prompts open / status / iterate / compare / tutorial, with #269's text (iterate takes a WORKFLOW ref
     only, as in #269).
 It also lists `app_push`, a file-writing tool the real server has, so "no file-writing MCP call" is a real
@@ -36,6 +38,7 @@ CLONE_URL = os.environ.get("STUB_CLONE_URL", f"https://xp.io/owner/{APP}.git")
 IS_OWNER = os.environ.get("STUB_IS_OWNER", "1") != "0"
 USER = os.environ.get("STUB_USER", "newcomer")
 XP_ROOT = os.environ.get("STUB_XP_ROOT", "")
+FILES_ROUTE = os.environ.get("STUB_FILES_ROUTE", "1") != "0"   # identity #363 serves guide/*.yaml on /files
 STUDIO = "https://lum.id/studio/apps/" + APP
 SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 REF = re.compile(r"^(app|workflow|run|experiment):([a-z0-9][a-z0-9_-]*)(?:/([a-z0-9][a-z0-9_-]*))?(?:@(\S+))?(?:#(\S+))?$")
@@ -169,9 +172,23 @@ def read_app_file(rel: str) -> str | None:
         return f.read()
 
 
+def log_identity(route: str, path: str) -> None:
+    if LOG:
+        with open(LOG, "a") as f:
+            f.write(json.dumps({"identity": route, "path": path}) + "\n")
+
+
+def identity_file(app: str, rel: str) -> str | None:
+    """#269 sdk/ops/guides._read_guide (e6534a8): /files first, /bundle only on a 400. Both serve the install."""
+    log_identity(f"GET /me/apps/{app}/files", rel)
+    if not FILES_ROUTE:   # an older identity: "path must be workflows/<n>.yaml" (400)
+        log_identity(f"GET /me/apps/{app}/bundle", rel)
+    return read_app_file(rel) if app == APP else None
+
+
 def read_guide(app: str, guide: str) -> dict:
     path = f"guide/{guide}.yaml"
-    txt = read_app_file(path) if app == APP else None
+    txt = identity_file(app, path)
     if txt is None:
         raise ToolError(f"no {path} in app {app}: is it installed? Check with app_get ref=app:{app}")
     spec = _yaml(txt)

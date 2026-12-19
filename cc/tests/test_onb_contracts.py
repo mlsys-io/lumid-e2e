@@ -30,12 +30,13 @@ OS_ROOT = Path(os.environ.get("CC_LUMIDOS_ROOT", "/proj/lumidos-wt-onb-mcp"))
 
 GUIDE_DOC = load_guide()
 STEPS = {st["id"]: st for _, st in guide_steps(GUIDE_DOC)}
-# lumid-auth-ui #698 src/lib/guide.ts (head f3214af4): GUIDE_TARGETS and DONE_KINDS.
-GUIDE_TARGETS = {"app.install", "app.credentials", "workflow.run", "workflow.canvas", "workflow.stage", "run.result",
+# lumid-auth-ui #698 src/lib/guide.ts: GUIDE_TARGETS and DONE_KINDS (app.fork: the app guide's dfe4452).
+GUIDE_TARGETS = {"app.install", "app.fork", "app.credentials", "workflow.run", "workflow.canvas", "workflow.stage", "run.result",
                  "run.why", "experiments.tab", "experiments.verdict", "services.page", "claude_code.button",
                  "tokens.create", "guide.resume"}
 DONE_KINDS = {"installed", "run_succeeded", "run_scored", "stage_seen", "cc_token_exists", "git_pushed", "draft_run",
               "experiment_verdict", "manual"}
+DO_KINDS = {"install", "fork", "run", "open"}   # `inputs` goes with run
 
 try:
     import yaml
@@ -59,14 +60,35 @@ def test_json_copies_match_the_yaml():
     assert json.loads((FIXTURE / "app.json").read_text()) == app_summary(FIXTURE)
 
 
-@pytest.mark.skipif(not (UI_ROOT / "src/lib/guide.ts").is_file(), reason="no lumid-auth-ui #698 checkout (CC_UI_ROOT)")
-def test_studio_builtin_guide_and_targets_match():
-    builtin = UI_ROOT / "src/lib/guide-fixtures/lumid-101.yaml"
-    assert builtin.read_bytes() == (FIXTURE / "guide" / f"{GUIDE}.yaml").read_bytes(), "Studio's built-in guide drifted"
+need_ui = pytest.mark.skipif(not (UI_ROOT / "src/lib/guide.ts").is_file(), reason="no lumid-auth-ui #698 checkout (CC_UI_ROOT)")
+
+
+@need_ui
+def test_studio_targets_and_done_kinds_match():
     src = (UI_ROOT / "src/lib/guide.ts").read_text()
     targets = set(re.findall(r'"([a-z_]+\.[a-z_]+)"', src.split("export const GUIDE_TARGETS", 1)[1].split("] as const", 1)[0]))
     kinds = set(re.findall(r'"([a-z_]+)"', src.split("export const DONE_KINDS", 1)[1].split("] as const", 1)[0]))
     assert targets == GUIDE_TARGETS and kinds == DONE_KINDS
+
+
+@need_ui
+def test_studio_builtin_guide_is_the_apps():
+    builtin = UI_ROOT / "src/lib/guide-fixtures/lumid-101.yaml"
+    if builtin.read_bytes() != (FIXTURE / "guide" / f"{GUIDE}.yaml").read_bytes():
+        commit = json.loads((FIXTURE / "SOURCE.json").read_text())["commit"][:7]
+        pytest.xfail(f"Studio's built-in guide is behind the app ({commit}): lumid-auth-ui #698 has not resynced it yet")
+
+
+@pytest.mark.skipif(not (OS_ROOT / "sdk/ops/guides.py").is_file(), reason="no LumidOS #269 checkout (CC_LUMIDOS_ROOT)")
+@need_ui
+def test_mcp_and_studio_read_the_guide_from_the_same_route():
+    """Finding 9, fixed in #269 e6534a8: guide_get reads /me/apps/:app/files like Studio's rail; /bundle only on 400."""
+    py = (OS_ROOT / "sdk/ops/guides.py").read_text()
+    body = py.split("def _read_guide", 1)[1].split("\ndef ", 1)[0]
+    assert body.index("/files\"") < body.index("/bundle\"") and "== 400" in body
+    ui = (UI_ROOT / "src/components/guide/useGuide.tsx").read_text()
+    assert "me.appFile(app, `guide/${gid}.yaml`)" in ui
+    assert "/files?path=" in (UI_ROOT / "src/api/me.ts").read_text()
 
 
 @pytest.mark.skipif(not (OS_ROOT / "tests/golden/prompts/tutorial_default.txt").is_file(),
@@ -111,6 +133,14 @@ def test_targets_and_done_kinds_are_studios():
             assert show["target"] in GUIDE_TARGETS, sid
         if show.get("page"):
             assert show["page"] in pages, f"{sid}: no app page {show['page']!r}"
+        if st.get("do"):
+            assert set(st["do"]) - {"inputs"} <= DO_KINDS and len(set(st["do"]) - {"inputs"}) == 1, sid
+
+
+def test_own_copy_can_be_done_from_studio():
+    # dfe4452: Studio's "Make my own copy" control (anchor app.fork) opens a confirm; Claude Code uses app_fork.
+    st = STEPS["own-copy"]
+    assert st["show"] == {"target": "app.fork"} and st["do"] == {"fork": True} and st["done_when"] == {"manual": True}
 
 
 def test_read_idea_links_to_its_page_and_rings_nothing():

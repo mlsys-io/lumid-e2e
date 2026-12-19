@@ -18,7 +18,8 @@ import { gotoRedirect } from "../fixtures/nav";
 //   - chapter 4's experiment shows its verdict.
 //
 // Opt-in and read-mostly. ONB_E2E=1 turns the spec on. It never starts a run or installs anything unless
-// ONB_LIVE_RUNS=1. Its only writes without that flag are guide ticks, which it takes back.
+// ONB_LIVE_RUNS=1. Its only writes without that flag are guide ticks, which it takes back. Without the flag the
+// "Make my own copy" test never presses the confirm, and the fork call is blocked in the browser besides.
 //
 // Account: E2E_ONB_EMAIL / E2E_ONB_PASSWORD (falling back to the Claude Code harness account,
 // E2E_CC_EMAIL / E2E_CC_PASSWORD). E2E_ONB_SUB, when set, must match the signed-in account. The spec
@@ -28,6 +29,7 @@ import { gotoRedirect } from "../fixtures/nav";
 //   the rail, anchors, wizard card, two-step Claude Code dialog   lumid-auth-ui #698
 //   stored progress, stage list, reading the app's guide file      lumid-identity #363
 //   an app's own grader on the Services page                        lumid-identity #364 (and owning the app)
+//   "Make my own copy" (anchor app.fork, own-copy's do: fork)       lumid-auth-ui #698 (app guide dfe4452)
 //   the app's v0.2 pages                                           the app's v0.2 install
 // Known mismatches are pinned as test.fail(): when one starts passing, the fix shipped; drop the marker.
 //
@@ -210,12 +212,12 @@ const stepDone = (page: Page, stepId: string) => page.locator(`[data-guide-step=
 const itemTicked = async (page: Page, stepId: string) => (await page.locator(`[data-guide-item="${stepId}"] .guide-tick`).count()) > 0;
 
 /** Press "Show me" and report what happened: a ring round a control, or the "not on this page yet" note. */
-async function showMe(page: Page, s: Show): Promise<{ rang: boolean; onAnchor: boolean; onStage: boolean }> {
+async function showMe(page: Page, s: Show): Promise<{ rang: boolean; onAnchor: boolean; onStage: boolean; onWorkflow: boolean }> {
 	await page.locator("[data-guide-show]").click();
 	const ring = page.locator(`[data-guide-spotlight="${s.target}"] .guide-spot`);
 	const missing = page.locator("[data-guide-missing]");
 	await expect(ring.or(missing).first()).toBeVisible({ timeout: 10_000 });
-	if (!(await ring.isVisible())) return { rang: false, onAnchor: false, onStage: false };
+	if (!(await ring.isVisible())) return { rang: false, onAnchor: false, onStage: false, onWorkflow: false };
 	await page.waitForTimeout(1_200); // the control scrolls into view smoothly; the ring follows for ~1 s
 	const box = (await ring.boundingBox())!;
 	const cx = box.x + box.width / 2;
@@ -226,7 +228,9 @@ async function showMe(page: Page, s: Show): Promise<{ rang: boolean; onAnchor: b
 	}), [sel, cx, cy] as const);
 	const onAnchor = await hit(`[data-guide="${s.target}"]`);
 	const onStage = s.stage ? await hit(`[data-guide="workflow.stage"][data-guide-stage="${s.stage}"]`) : false;
-	return { rang: true, onAnchor, onStage };
+	// Anchors that belong to one workflow say which (data-guide-workflow, lumid-auth-ui #698 5f7e4aa8).
+	const onWorkflow = s.workflow ? await hit(`[data-guide="${s.target}"][data-guide-workflow="${s.workflow}"]`) : false;
+	return { rang: true, onAnchor, onStage, onWorkflow };
 }
 
 async function closeSpotlight(page: Page): Promise<void> {
@@ -321,8 +325,10 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 				continue;
 			}
 			expect.soft(got.onAnchor, `${what}: the ring sits on the control`).toBe(true);
-			if (s.show.stage) {
-				test.info().annotations.push({ type: "stage", description: `${what}: ${got.onStage ? "rang" : "did not ring"} the ${s.show.stage} stage by name` });
+			// #698 5f7e4aa8: stage nodes carry their stage id, and workflow controls their workflow's id.
+			if (s.show.stage) expect.soft(got.onStage, `${what}: the ring sits on the ${s.show.stage} stage`).toBe(true);
+			if (s.show.workflow && s.show.target !== "workflow.stage") {
+				expect.soft(got.onWorkflow, `${what}: the ring sits on ${s.show.workflow}'s control`).toBe(true);
 			}
 			await closeSpotlight(page);
 		}
@@ -352,17 +358,80 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		await ctx.close();
 	});
 
-	test("Show me for a workflow's Run rings that workflow, not the one open [known mismatch]", async ({ browser }) => {
+	test("Show me for a workflow's Run rings that workflow, not the one open", async ({ browser }) => {
+		// Fixed in lumid-auth-ui #698 5f7e4aa8 (scoped Show me): it used to ring whichever Run button was on screen.
 		test.skip(!probe!.installed, "The app isn't installed for this account");
 		const s = STEPS.find((x) => x.id === "run-case")!;
 		const { ctx, page } = await newSession(browser, { guideOpen: true });
 		await gotoRedirect(page, `/studio/apps/${APP}?wf=check_setup`);
 		await railReady(page);
-		test.fail(true, "the rail navigates only when no Run button is on screen, and anchors carry no workflow id");
 		await selectStep(page, s.id);
-		expect((await showMe(page, s.show!)).rang).toBe(true);
+		const got = await showMe(page, s.show!);
+		expect(got.rang).toBe(true);
+		expect(got.onWorkflow, "the ring sits on solve_case's Run").toBe(true);
 		const title = app.workflows.solve_case.title.replace(/^\d+\.\s*/, "");
 		await expect(page.locator('[data-guide="workflow.run"]:visible').first()).toHaveAttribute("aria-label", new RegExp(title));
+		await ctx.close();
+	});
+
+	// ── own-copy from Studio: "Make my own copy" asks first ─────────────────────
+	test("Make my own copy asks before it copies anything", async ({ browser }) => {
+		test.setTimeout(6 * 60_000);
+		test.skip(!probe!.installed, "The app isn't installed for this account");
+		test.skip(probe!.isOwner !== false, probe!.isOwner
+			? "This account owns its install: Make my own copy is only shown to someone who doesn't"
+			: "Couldn't tell whether this account owns its install (refs/resolve)");
+		const { ctx, page } = await newSession(browser, { guideOpen: true });
+		// Without ONB_LIVE_RUNS nothing may be copied, whatever the page does: the fork call is blocked outright.
+		const forkCalls: string[] = [];
+		await page.route("**/api/v1/me/apps/*/fork", (route) => {
+			forkCalls.push(route.request().method());
+			return LIVE_RUNS ? route.continue() : route.abort();
+		});
+		await gotoRedirect(page, `/studio/apps/${APP}`);
+		await railReady(page);
+		const control = page.locator('[data-guide="app.fork"]').first();
+		const there = await control.waitFor({ timeout: 20_000 }).then(() => true, () => false);
+		test.skip(!there, "No Make my own copy control (anchor app.fork) on the app page yet (lumid-auth-ui #698)");
+
+		const step = STEPS.find((x) => x.id === "own-copy")!;
+		await selectStep(page, step.id);
+		const got = await showMe(page, step.show!);
+		expect(got.rang && got.onAnchor, "own-copy's Show me rings Make my own copy").toBe(true);
+		await closeSpotlight(page);
+
+		const dialog = page.getByRole("dialog").or(page.getByRole("alertdialog")).first();
+		const dismiss = async () => {   // never the confirm button
+			await page.keyboard.press("Escape");
+			if (await dialog.isVisible().catch(() => false)) {
+				await dialog.getByRole("button", { name: /^(cancel|not now|close)$/i }).first().click();
+			}
+			await expect(dialog, "the pop-up closes without copying").toBeHidden();
+		};
+
+		// The control and the rail's "Do it for me" both open the same confirm, and neither copies anything yet.
+		await control.click();
+		await expect(dialog, "a confirm pop-up comes first").toBeVisible({ timeout: 10_000 });
+		expect(forkCalls, "opening the pop-up copies nothing").toEqual([]);
+		await dismiss();
+		await selectStep(page, step.id);
+		await page.locator(`[data-guide-step="${step.id}"] [data-guide-do]`).click();
+		await expect(dialog, "Do it for me opens the same confirm").toBeVisible({ timeout: 10_000 });
+		expect(forkCalls).toEqual([]);
+
+		const resolve = () => api(page, "GET", `/api/v1/me/refs/resolve?ref=${encodeURIComponent(`app:${APP}`)}`);
+		if (!LIVE_RUNS) {
+			await dismiss();
+			expect(forkCalls, "nothing was copied").toEqual([]);
+			expect((await resolve()).body?.is_owner, "still the publisher's copy").toBe(false);
+		} else {
+			// The one press that copies: the pop-up's button that isn't Cancel.
+			await dialog.getByRole("button").filter({ hasNotText: /cancel|not now|close/i }).last().click();
+			await expect.poll(async () => (await resolve()).body?.is_owner, { timeout: 4 * 60_000, intervals: [5_000] })
+				.toBe(true);
+			expect(forkCalls).toEqual(["POST"]);
+			probe!.isOwner = true;
+		}
 		await ctx.close();
 	});
 
@@ -414,6 +483,28 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 			await expect(page.locator('[data-guide-step="check-setup"]'), "check-setup ticks itself once its run succeeds")
 				.toHaveAttribute("data-done", "1", { timeout: 6 * 60_000 });
 		}
+		await ctx.close();
+	});
+
+	test("a step Studio works out as done is saved to the account [known mismatch]", async ({ browser }) => {
+		// Finding 8: ticks the rail derives from live state (installed, a run that succeeded) are never stored, so
+		// Claude Code's tutorial (guide_get reads stored progress) starts at a step Studio already shows as done.
+		test.skip(!probe!.progressApi, "lum.id doesn't store guide progress yet (lumid-identity #363 not deployed)");
+		const ready = probe!.installed && !/installing|failed/.test(probe!.appStatus);
+		const derived = STEPS.filter((s) => {
+			const wf = s.done_when.run_succeeded;
+			return (s.done_when.installed && ready) || (typeof wf === "string" && succeeded(wf).length > 0);
+		}).map((s) => s.id).filter((id) => !probe!.progress[id]);
+		test.skip(!derived.length, "Nothing Studio works out as done is unsaved for this account");
+		const { ctx, page } = await newSession(browser, { guideOpen: true });
+		await gotoRedirect(page, `/studio/apps/${APP}`);
+		await railReady(page);
+		await expandAllChapters(page);
+		expect(await itemTicked(page, derived[0]), `${derived[0]} shows as done`).toBe(true);
+		test.fail(true, "lumid-auth-ui #698 is adding a one-time save (via ui) of a step the rail derives as done; flip once it is pushed");
+		const stored = async () => (await api(page, "GET", `/api/v1/me/guides/${encodeURIComponent(APP)}/${GUIDE}`)).body?.steps ?? {};
+		await expect.poll(async () => Object.keys(await stored()), { timeout: 15_000 }).toEqual(expect.arrayContaining(derived));
+		expect((await stored())[derived[0]]?.via).toBe("ui");
 		await ctx.close();
 	});
 

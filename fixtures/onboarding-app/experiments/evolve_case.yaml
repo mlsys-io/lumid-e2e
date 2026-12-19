@@ -9,7 +9,7 @@ metric: {name: score, better: higher}
 baseline: current
 min_samples: 3
 done_when: each version has 3 scored runs
-# Chapter 4: ask Claude Code (/mcp__lumid__iterate) to draft a third version here, run the experiment, read the verdict.
+# "Improve it with AI" chapter: ask Claude Code to add a third version here through git, then run the experiment and read the verdict.
 versions:
 - id: current
   title: As it is

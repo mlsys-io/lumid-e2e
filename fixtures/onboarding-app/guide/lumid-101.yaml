@@ -95,6 +95,8 @@ chapters:
   steps:
   - id: own-copy
     say: "Make your own copy of this app, unless you made it. Your copy lives in your own git repo, so you can change it."
+    show: {target: app.fork}
+    do: {fork: true}
     done_when: {manual: true}
     then: "You should now see the app still in My Apps: it is your copy now, under the same name."
     cli: "app_fork ref=app:onboarding"
