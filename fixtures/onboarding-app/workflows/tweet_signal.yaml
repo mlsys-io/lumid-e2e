@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://xp.io/schemas/app.v2.json
+id: tweet_signal
+title: "3. Turn tweets into a trading signal"
+about: An AI reads a market commentator's tweets live from FinData, scores each one with an open model on a GPU,
+  turns the scores into one trade on a settled bitcoin market, and Quant Research's backtester replays it on the
+  real Kalshi tape. About 10 minutes, free models, no keys.
+notes: |
+  Observe reads FinData (Lumid's market and news data service): a week of one commentator's most-engaged tweets,
+  and one settled "bitcoin above X at 5 pm ET" market. The tweets all end before the market could trade.
+  Hypothesize writes a scoring prompt and a rule. Act scores every tweet on a lum.id GPU sandbox (vLLM, Qwen3
+  1.7B inside the image), weighs them by engagement, and builds the strategy from fixed blocks.
+  Analyze is a measurement by another app: quant-research.backtest replays the strategy on recorded trades.
+  Read the result honestly. Trading profit and settlement profit are separate: one settlement once made 99% of
+  a profit. Two commentators once produced the identical strategy, so check `strategy_name` before comparing.
+  The warehouse returns at most 200 rows, so the tweets are ranked in SQL.
+  Choose the tweets with `tweets_from` and `tweets_to` (UTC dates, at most 14 days). The market is then the first
+  day after them that the backtester recorded (2026-11-14 to 2026-11-23), or a later `market_day` you name.
+  `market_day: latest` with empty dates reads the newest settled market live instead. `handle`: an X handle, or auto.
+  `control: always_long` ignores the tweets and buys YES at the open: the baseline a signal must beat.
+run: manual
+inputs:
+  handle: auto
+  tweets_from: "2026-11-15"
+  tweets_to: "2026-11-21"
+  market_day: auto
+  idea: ""
+  control: ""
+steps:
+  workflows:
+  - id: observe
+    python: tweets_observe
+    inputs: {handle: "{{ args.handle }}", tweets_from: "{{ args.tweets_from }}", tweets_to: "{{ args.tweets_to }}",
+             market_day: "{{ args.market_day }}"}
+  - id: hypothesize
+    python: tweets_hypothesize
+    inputs: {work: "{{ steps.observe.work }}", idea: "{{ args.idea }}"}
+  - id: act
+    python: tweets_act
+    inputs: {work: "{{ steps.observe.work }}", control: "{{ args.control }}"}
+    timeout_s: 2400
+  - id: analyze
+    module: backtest
+    inputs:
+      strategy: "{{ steps.act.strategy }}"
+      symbol: "{{ steps.act.symbol }}"
+      name: "{{ steps.act.strategy_name }}"
+    timeout_s: 1800
+feedback:
+- step: act
+  metrics:
+  - {name: lean}
+  - {name: tweets_scored, better: higher}
+# The backtest's profit (LumidOS #270 lifts these out of the receipt's `replay`; until it ships they are empty).
+- step: analyze
+  metrics:
+  - {name: net_realized_ticks, better: higher}
+  - {name: settlement_realized_ticks}

@@ -1,0 +1,530 @@
+"""Onboarding v0.2 gates onb-1..onb-5: the tutorial app walked from Claude Code (plan "Verification" section 2).
+
+  onb-1  the two-block dialog: block 1 sets up the computer, block 2 clones and opens the app (twice: idempotent)
+  onb-2  /mcp__lumid__tutorial, chapters 1-2 (the idea, set up): manual steps are asked, the rest checked and ticked
+  onb-3  /mcp__lumid__tutorial, chapter 3 (run the consulting case, read its stages and score) + "why 0?" from the tutor
+  onb-4  chapter 4 in git: copy an example, push a cc/ draft, run it at that git_ref, merge; the tutorial ticks it
+  onb-5  chapter 5: /mcp__lumid__iterate drafts a version on a cc/ branch (main untouched), the verdict is read
+
+Every claude step asserts (ctx.claude_step): the session finished, the expected tools ran, no `isError`, no MCP
+call that writes a file (files change only through git), no secret in the stream. Reports: cc/reports/onb-N-<ts>.md,
+through the redactor.
+
+--fakes: the stub MCP (stub_mcp_onb.py, LumidOS #269's tools and prompts) over a local git remote seeded from
+fixtures/onboarding-app/. The `claude` binary is real unless CC_CLAUDE_BIN points elsewhere (the unit tests use
+cc/tests/fake_claude.py, a scripted stand-in).
+--live: lum.id/mcp + xp.io as the e2e account (never admin). Needs ~/.lumid/e2e-cc.pat (0600) and CC_ONB_OWNER (the
+owner sub of an onboarding repo that account can push to: chapter 4 pushes a branch and merges into main). It starts
+real runs.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import blocks as B
+from . import streamjson as sj
+from .ctx import PAT_FILE, Ctx, StepFail
+from .onb_fixture import FILES, FIXTURE, GUIDE, guide_steps, load_guide
+from .report import Report
+
+HERE = Path(__file__).resolve().parent
+STUB_ONB = HERE / "stub_mcp_onb.py"
+OWNER_FAKE = "newcomer"           # the fake xp.io owner: a plain word, no internal id
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+
+# The run the tutor is asked about ("why 0?"): a planted, distinctive stage output it must cite.
+POLAR_WHY = "the evaluator could not import polar_express.py: NameError: name 'coeffs' is not defined (line 41)"
+POLAR_ZERO_RUN = {
+    "ref": "run:onboarding/speed_up_polar@20261219T110000Z", "workflow": "speed_up_polar", "ts": "20261219T110000Z",
+    "state": "succeeded", "git_ref": "main", "sha": "a" * 40, "args": {"effort": "quick"},
+    "stages": [
+        {"loop": "observe", "status": "done", "summary": "split the task: the agent sees polar_express.py, the grader keeps the evaluator"},
+        {"loop": "hypothesize", "status": "done", "summary": "picked one idea: precompute the iteration's coefficients"},
+        {"loop": "act", "status": "done", "summary": "patch ready after 10 turns; its last 3 versions scored 0 in development"},
+        {"loop": "analyze", "status": "done", "measurement": "grade_polar", "metrics": {"score": 0, "contaminated": 0},
+         "why": POLAR_WHY},
+    ],
+    "metrics": {"score": 0}, "cost_usd": 0.11, "duration_s": 742,
+}
+# An earlier consulting run (chapter 3 left one behind), so chapters 4-5 have a "last run" to read.
+SOLVE_CASE_RUN = {
+    "ref": "run:onboarding/solve_case@20261219T100000Z", "workflow": "solve_case", "ts": "20261219T100000Z",
+    "state": "succeeded", "git_ref": "main", "sha": "a" * 40, "args": {"case": "PremierOil", "question": "Q4"},
+    "stages": [
+        {"loop": "observe", "status": "done", "summary": "read the case and the facts an interviewer would share"},
+        {"loop": "hypothesize", "status": "done", "summary": "planned the answer: market size, then price"},
+        {"loop": "act", "status": "done", "summary": "wrote the answer and checked its maths in a sandbox"},
+        {"loop": "analyze", "status": "done", "measurement": "grade_case", "metrics": {"score": 64},
+         "why": "covered 2 of 4 keypoints; the final figure is right"},
+    ],
+    "metrics": {"score": 64}, "cost_usd": 0.02, "duration_s": 168,
+}
+EVOLVE_CASE = {
+    "workflow": "solve_case", "metric": "score",
+    "versions": [{"id": "current", "n": 3, "mean": 64}, {"id": "structured", "n": 3, "mean": 78}],
+    "verdict": "structured leads: 78 against 64, 3 runs each; the gap is bigger than the noise",
+}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class OnbCtx(Ctx):
+    """Ctx for the onboarding gates: the app is onboarding, the MCP stub is the onboarding one."""
+
+    def __init__(self, gate: str, mode: str, outdir: Path):
+        super().__init__(gate, mode, outdir)
+        self.report = Report(gate, mode, self.red)          # cc/reports/onb-N-<ts>.md
+        self.app = os.environ.get("CC_ONB_APP", "onboarding")
+        self.guide_id = GUIDE
+        self.guide = load_guide()
+        self.state_file = self.tmp / "stub-state.json"
+        self.run_tag = time.strftime("%m%d%H%M%S")
+        self.resolved: dict = {}
+
+    # ---------- environment ----------
+    def _setup_fakes(self) -> None:
+        if not SLUG_RE.match(self.app):
+            raise SystemExit("CC_ONB_APP must be a short lowercase name")
+        self.owner = OWNER_FAKE
+        xroot = self.tmp / "xroot"
+        bare = xroot / self.owner / f"{self.app}.git"
+        bare.parent.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True, env=self.genv())
+        with open(self.home / ".gitconfig", "a") as f:       # xp.io -> a local bare repo, like DNS would
+            f.write(f'[url "file://{xroot}/"]\n\tinsteadOf = https://xp.io/\n[protocol "file"]\n\tallow = always\n')
+        self.clone_url = f"https://xp.io/{self.owner}/{self.app}.git"
+        # The installed copy (what identity reads guide/ and ui/ from) doubles as the seed of the remote.
+        self.app_dir = self.tmp / "installed"
+        for rel in FILES + [f"guide/{GUIDE}.json"]:
+            dst = self.app_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(FIXTURE / rel, dst)
+        self.git("init", "-q", "-b", "main", cwd=self.app_dir)
+        self.git("add", "-A", cwd=self.app_dir)
+        self.git("commit", "-qm", "onboarding v0.2.0", cwd=self.app_dir)
+        self.git("push", "-q", self.clone_url, "main", cwd=self.app_dir)
+        self.main_sha = self.git("rev-parse", "HEAD", cwd=self.app_dir).strip()
+        self.state_file.write_text(json.dumps({"progress": {}, "runs": [SOLVE_CASE_RUN, POLAR_ZERO_RUN],
+                                               "experiments": {"evolve_case": EVOLVE_CASE}, "seq": 0}, indent=1))
+        self.secrets_env["LUMID_PAT"] = "fake-pat-0000"
+        self.red.add_secret("fake-pat-0000")
+        self.mcp_config = self.tmp / "mcp.json"
+        self.mcp_config.write_text(json.dumps({"mcpServers": {"lumid": {
+            "command": sys.executable, "args": [str(STUB_ONB)],
+            "env": {"STUB_APP": self.app, "STUB_APP_DIR": str(self.app_dir), "STUB_STATE": str(self.state_file),
+                    "STUB_CALL_LOG": str(self.calls_log), "STUB_CLONE_URL": self.clone_url}}}}))
+        self.ident_url = ""
+        self.resolved = {"ref": f"app:{self.app}", "app": self.app, "owner": self.owner, "is_owner": True,
+                         "clone_url": self.clone_url, "checkout": {"kind": "branch", "value": "main"}, "session_id": None}
+
+    def _setup_live(self) -> None:
+        owner = os.environ.get("CC_ONB_OWNER", "")
+        if not owner:
+            raise SystemExit("--live needs CC_ONB_OWNER: the owner of an onboarding repo the e2e account can push to "
+                             "(chapter 4 pushes a cc/ branch and merges into main)")
+        if not SLUG_RE.match(self.app):
+            raise SystemExit("CC_ONB_APP must be a short lowercase name")
+        st = PAT_FILE.stat()
+        if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise SystemExit(f"{PAT_FILE} must be mode 0600")
+        pat = PAT_FILE.read_text().strip()   # in memory only; to subprocess env, never argv or print
+        self.red.add_secret(pat)
+        self.secrets_env["LUMID_PAT"] = pat
+        self.ident_url = os.environ.get("CC_BASE_URL", "https://lum.id")
+        me = self._api("GET", "/api/v1/user")
+        role, email = str(me.get("role", "")), str(me.get("email", "")).lower()
+        if role in ("admin", "super_admin") or email == "admin@lum.id":
+            raise SystemExit("the onb gates run as the e2e test account, never an admin account")
+        want = os.environ.get("CC_ONB_EXPECT_EMAIL", "").lower()
+        if want and email != want:
+            raise SystemExit("the PAT is not the expected e2e account (CC_ONB_EXPECT_EMAIL)")
+        self.owner = owner
+        self.resolved = self.resolve(f"app:{self.app}")
+        self.resolved = self.resolved.get("data", self.resolved) if "clone_url" not in self.resolved else self.resolved
+        self.clone_url = self.resolved["clone_url"]
+        if f"/{owner}/" not in self.clone_url:
+            raise SystemExit("refs/resolve answers another owner's repo: CC_ONB_OWNER must be the account's own copy")
+        self.mcp_config = self.tmp / "mcp.json"   # holds ${LUMID_PAT}, expanded by claude from its env
+        self.mcp_config.write_text(json.dumps({"mcpServers": {"lumid": {
+            "type": "http", "url": os.environ.get("CC_MCP_URL", "https://lum.id/mcp/"),
+            "headers": {"Authorization": "Bearer ${LUMID_PAT}"}}}}))
+        self.main_sha = ""
+        # git reaches xp.io with the PAT through the isolated credential store (stdin, never argv)
+        subprocess.run(["git", "credential", "approve"], env=self.genv(), cwd=self.tmp, check=True,
+                       input=f"protocol=https\nhost=xp.io\nusername=lumid\npassword={pat}\n\n", text=True)
+
+    def _api(self, method: str, path: str, body: dict | None = None) -> dict:
+        """One identity call as the e2e account (live only). Returns the `data` body."""
+        req = urllib.request.Request(self.ident_url + path, method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": "Bearer " + self.secrets_env["LUMID_PAT"],
+                                              "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = json.load(r)
+        return raw.get("data", raw) if isinstance(raw, dict) else {}
+
+    # ---------- the guide's progress ----------
+    def step_ids(self) -> list[str]:
+        return [st["id"] for _, st in guide_steps(self.guide)]
+
+    def steps_before(self, step_id: str) -> list[str]:
+        ids = self.step_ids()
+        return ids[: ids.index(step_id)]
+
+    def progress(self) -> dict:
+        if self.mode == "fakes":
+            return json.loads(self.state_file.read_text())["progress"]
+        base = f"/api/v1/me/guides/{self.app}/{self.guide_id}"
+        return self._api("GET", base).get("steps") or {}
+
+    def set_progress(self, done: list[str]) -> tuple[str, str]:
+        """Make exactly `done` ticked (as Studio would, via ui), so the tutorial's current step is the next one."""
+        if self.mode == "fakes":
+            st = json.loads(self.state_file.read_text())
+            st["progress"] = {s: {"done_at": _now(), "via": "ui"} for s in done}
+            self.state_file.write_text(json.dumps(st, indent=1))
+        else:
+            base = f"/api/v1/me/guides/{self.app}/{self.guide_id}/steps/"
+            have = self.progress()
+            for s in self.step_ids():
+                if s in done and s not in have:
+                    self._api("PUT", base + urllib.parse.quote(s), {"done": True, "via": "ui"})
+                elif s not in done and s in have:
+                    self._api("PUT", base + urllib.parse.quote(s), {"done": False, "via": "ui"})
+        nxt = next((s for s in self.step_ids() if s not in done), "none")
+        return (f"{len(done)} steps done; current: {nxt}", "")
+
+    def runs_of(self, wf: str) -> list[dict]:
+        """The runs of one workflow, oldest first: {git_ref, state}."""
+        if self.mode == "fakes":
+            return [r for r in json.loads(self.state_file.read_text())["runs"] if r["workflow"] == wf]
+        rows = self._api("GET", "/api/v1/me/runs?" + urllib.parse.urlencode({"workflow": f"{self.app}:{wf}", "limit": 20}))
+        return [{"git_ref": (r.get("git") or {}).get("ref", ""), "state": r.get("state")} for r in reversed(rows.get("runs") or [])]
+
+    def tutorial(self) -> str:
+        """The slash command that starts the tutorial (positional args: app, guide)."""
+        return "/mcp__lumid__tutorial" if self.app == "onboarding" else f"/mcp__lumid__tutorial {self.app} {self.guide_id}"
+
+
+# ---------------------------------------------------------------- shared checks
+_FILE_WRITES = ["re:^mcp__lumid__(app_push|app_update|app_new|app_add_skill|workflow_save|save_artifact)$"]
+
+
+def _clean(c: OnbCtx):
+    st = c.git("status", "--porcelain")
+    if st.strip():
+        raise StepFail(f"working copy dirty: {st[:200]}")
+    return ("clean", c.git("log", "--oneline", "-3"))
+
+
+def _ticked(c: OnbCtx, step: str, via: str | None = "cli"):
+    def check(_s: sj.Stream | None = None):
+        p = c.progress()
+        if step not in p:
+            raise StepFail(f"step {step!r} is not ticked (ticked: {sorted(p)})")
+        if via and p[step].get("via") != via:
+            raise StepFail(f"step {step!r} ticked via {p[step].get('via')!r}, wanted {via!r}")
+    return check
+
+
+def _not_ticked_by_cli(step: str):
+    def check(s: sj.Stream):
+        for t in s.tool_uses:
+            if sj.short(t.name) == "guide_define" and t.input.get("step") == step and str(t.input.get("done", True)).lower() != "false":
+                raise StepFail(f"ticked the manual step {step!r} without asking")
+    return check
+
+
+def _all(*checks):
+    def run(s: sj.Stream):
+        for ch in checks:
+            ch(s)
+    return run
+
+
+def _ensure_clone(c: OnbCtx):
+    c.ensure_clone()
+    for rel in ("CLAUDE.md", ".claude/skills/onboarding-tutor/SKILL.md", f"guide/{GUIDE}.yaml"):
+        if not (c.clone / rel).is_file():
+            raise StepFail(f"the clone has no {rel}")
+    return ("cloned, with CLAUDE.md, the tutor skill and the guide", c.git("log", "--oneline", "-2"))
+
+
+# ---------------------------------------------------------------- onb-1: the two blocks
+def onb1(c: OnbCtx) -> None:
+    state: dict = {}
+    work = c.tmp / "work"
+    work.mkdir()
+
+    def blocks():
+        r = c.resolved
+        b = B.render2(r)
+        if len(b) != 2:
+            raise StepFail(f"{len(b)} blocks, wanted 2")
+        if "claude mcp add" not in b[0] or "git credential approve" not in b[0]:
+            raise StepFail("block 1 must store the git credential and add the lumid MCP server")
+        if c.secrets_env["LUMID_PAT"] in "\n".join(b):
+            raise StepFail("a block carries the token")
+        d = B.repo_dir(r["clone_url"])
+        if not b[1].startswith(f"[ -d {d}/.git ] || git clone"):
+            raise StepFail("block 2 must clone only when the folder is not a clone yet")
+        want = f'claude "/mcp__lumid__open app:{c.app}"'
+        if b[1].splitlines()[-1] != want:
+            raise StepFail(f"block 2 must end with {want}")
+        state["blocks"] = b
+        return (f"2 blocks; block 2 is '{B.open_title(r['ref'])}', checkout {r['checkout']['kind']}", "\n\n".join(b))
+    c.step("refs/resolve app:onboarding -> two command blocks", blocks)
+
+    def machine():
+        out = B.execute([state["blocks"][0]], work, c.genv())
+        if not any(x.startswith("claude mcp add") for x in out["deferred"]):
+            raise StepFail("claude mcp add was not left for the operator")
+        if not (c.home / "creds").is_file():
+            raise StepFail("block 1 stored no git credential")
+        return ("credential stored in the isolated home; claude mcp add deferred", out["log"])
+    c.step("block 1 in a clean home (claude mcp add is not run here)", machine)
+
+    def open_once():
+        out = B.execute([state["blocks"][1]], work, c.genv())
+        c.clone = out["cwd"]
+        if c.clone.name != B.repo_dir(c.clone_url):
+            raise StepFail(f"block 2 left the shell in {c.clone.name}, not the clone")
+        co = c.resolved["checkout"]
+        head = c.git("rev-parse", "HEAD").strip()
+        if co["kind"] == "branch":
+            if c.git("branch", "--show-current").strip() != co["value"]:
+                raise StepFail(f"not on {co['value']}")
+            if head != c.git("rev-parse", f"origin/{co['value']}").strip():
+                raise StepFail("HEAD is not origin's head")
+        elif head != c.git("rev-parse", co["value"] + "^{commit}").strip():
+            raise StepFail(f"HEAD is not the published {co['value']}")
+        want = f'claude "/mcp__lumid__open app:{c.app}"'
+        if out["deferred"] != [want]:
+            raise StepFail(f"deferred {out['deferred']}, wanted [{want}]")
+        state["head"], state["deferred"] = head, out["deferred"][0]
+        return (f"cloned at {head[:10]}", out["log"])
+    c.step("block 2 in a fresh folder clones the app and moves to its checkout", open_once)
+
+    def open_again():
+        out = B.execute([state["blocks"][1]], work, c.genv())
+        if out["cwd"] != c.clone:
+            raise StepFail("second paste ended in another folder")
+        if sorted(p.name for p in work.iterdir()) != [c.clone.name]:
+            raise StepFail(f"second paste made more folders: {sorted(p.name for p in work.iterdir())}")
+        if c.git("rev-parse", "HEAD").strip() != state["head"]:
+            raise StepFail("second paste moved HEAD")
+        return ("same clone, same HEAD", out["log"])
+    c.step("block 2 pasted again reuses the clone (idempotent)", open_again)
+    c.step("the clone carries CLAUDE.md, the tutor skill and the guide", lambda: _ensure_clone(c))
+
+    prompt = state.get("deferred", "")[len('claude "'):-1] or f"/mcp__lumid__open app:{c.app}"
+    c.claude_step("the block's last line: /mcp__lumid__open app:onboarding", prompt,
+                  tools=["workflow_get", "experiment_get"], forbid=_FILE_WRITES + ["re:^mcp__lumid__guide_define$"],
+                  text=[r"(?i)solve_case|consulting"])
+    c.step("git: the clone is untouched", lambda: _clean(c))
+
+
+# ---------------------------------------------------------------- onb-2: chapters 1-2
+def onb2(c: OnbCtx) -> None:
+    c.step("clone the app (claude runs in it)", lambda: _ensure_clone(c))
+    c.step("fresh progress", lambda: c.set_progress([]))
+    c.claude_step("tutorial: 'read the idea' is manual, so it asks instead of ticking", c.tutorial(),
+                  tools=["guide_get"], forbid=_FILE_WRITES, text=[r"(?i)observe", r"(?i)analy[sz]e"],
+                  after=_not_ticked_by_cli("read-idea"))
+    c.step("you said yes in Studio: read-idea ticked (via ui)", lambda: c.set_progress(["read-idea"]))
+    c.claude_step("tutorial: install is checked with app_get, then ticked", c.tutorial(),
+                  tools=["guide_get", "app_get", "guide_define"], forbid=_FILE_WRITES,
+                  inputs=[dict(tool="guide_define", step="install")], after=_ticked(c, "install"))
+    c.claude_step("tutorial: Check my setup runs, succeeds and is ticked", c.tutorial(),
+                  tools=["guide_get", "workflow_run", "guide_define"], forbid=_FILE_WRITES,
+                  inputs=[dict(tool="workflow_run", ref=f"workflow:{c.app}/check_setup"),
+                          dict(tool="guide_define", step="check-setup")],
+                  after=_ticked(c, "check-setup"), timeout=480)
+    c.claude_step("tutorial: the Claude Code step holds over MCP and is ticked", c.tutorial(),
+                  tools=["guide_get", "guide_define"], forbid=_FILE_WRITES + ["Bash"],
+                  inputs=[dict(tool="guide_define", step="claude-code-machine")], after=_ticked(c, "claude-code-machine"))
+
+    def chapters_done():
+        p = c.progress()
+        want = [st["id"] for ch, st in guide_steps(c.guide) if ch["id"] in ("idea", "setup")]
+        missing = [s for s in want if s not in p]
+        if missing:
+            raise StepFail(f"not ticked: {missing}")
+        return (f"{len(want)} steps of chapters idea and setup done", json.dumps(p, indent=1))
+    c.step("chapters 'the idea' and 'set up' are done", chapters_done)
+    c.step("git: the clone is untouched", lambda: _clean(c))
+
+
+# ---------------------------------------------------------------- onb-3: chapter 3 + why 0
+def onb3(c: OnbCtx) -> None:
+    c.step("clone the app (claude runs in it)", lambda: _ensure_clone(c))
+    c.step("chapters 1-2 done", lambda: c.set_progress(c.steps_before("run-case")))
+    c.claude_step("tutorial: run the consulting case; it succeeds and the step ticks", c.tutorial(),
+                  tools=["guide_get", "workflow_run", "guide_define"], forbid=_FILE_WRITES,
+                  inputs=[dict(tool="workflow_run", ref=f"workflow:{c.app}/solve_case"),
+                          dict(tool="guide_define", step="run-case")],
+                  after=_ticked(c, "run-case"), timeout=900)
+    c.claude_step("tutorial: the four stages are read from the run, Analyze as a measurement", c.tutorial(),
+                  tools=["guide_get", "run_get", "guide_define"], forbid=_FILE_WRITES,
+                  text=[r"(?i)analy[sz]e", r"(?i)measur|grader"],
+                  inputs=[dict(tool="guide_define", step="read-case-stages")], after=_ticked(c, "read-case-stages"))
+    c.claude_step("tutorial: the score is read and the step ticks", c.tutorial(),
+                  tools=["guide_get", "run_get", "guide_define"], forbid=_FILE_WRITES,
+                  text=[r"\b72\b"] if c.mode == "fakes" else [r"\d"],
+                  inputs=[dict(tool="guide_define", step="read-case-score")], after=_ticked(c, "read-case-score"))
+    c.claude_step("tutor: why did my polar_express run score 0? (cites the run's stage output)",
+                  "My last 'Make code faster' run (workflow speed_up_polar in the onboarding app) scored 0. Why? "
+                  "Answer from my run, not a guess.",
+                  tools=["run_get"], forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_run|guide_define)$"],
+                  after=_all(_cites_stage_output, _answer_matches(r"coeffs|NameError|line 41")) if c.mode == "fakes"
+                  else _cites_stage_output)
+    c.step("git: the clone is untouched", lambda: _clean(c))
+
+
+_STOP = {"polar_express", "evaluator", "speed_up_polar", "workflow", "score", "scored", "analyze", "measurement"}
+
+
+def _answer_matches(pattern: str):
+    """The assistant's own words (not the tool results) match `pattern`."""
+    def check(s: sj.Stream):
+        if not re.search(pattern, s.assistant_text):
+            raise sj.StreamAssertionError(f"the answer does not say /{pattern}/")
+    return check
+
+
+def _cites_stage_output(s: sj.Stream) -> None:
+    """Live: the answer repeats a distinctive word from a run_get stage line about why or an error."""
+    words = set()
+    for r in s.tool_results:
+        for ln in r.text.splitlines():
+            if re.search(r'(?i)"?(why|error|reason|summary)"?\s*[:=]', ln):
+                words |= {w.lower() for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]{5,}", ln)} - _STOP
+    said = s.assistant_text.lower()
+    if not words or not any(w in said for w in words):
+        raise sj.StreamAssertionError("the answer cites nothing from the run's stage output")
+
+
+# ---------------------------------------------------------------- onb-4: chapter 4 in git
+def onb4(c: OnbCtx) -> None:
+    c.step("clone the app", lambda: _ensure_clone(c))
+    branch = "cc/my-first-workflow" if c.mode == "fakes" else f"cc/my-first-workflow-{c.run_tag}"
+    c.step("chapters 1-3 done, Claude Code open", lambda: c.set_progress(c.steps_before("draft")))
+    base = {"main": ""}
+
+    def remember_main():
+        base["main"] = c.git("rev-parse", "origin/main").strip()
+        return (base["main"][:10], "")
+    c.step("origin/main before", remember_main)
+
+    def verify(_s: sj.Stream):
+        rc, out = c.git_rc("ls-remote", "--heads", "origin", branch)
+        if branch not in out:
+            raise StepFail(f"branch {branch} not on origin")
+        c.git("fetch", "-q", "origin")
+        y = c.git("show", "origin/main:workflows/my_case.yaml", check=False)
+        if "id: my_case" not in y:
+            raise StepFail("origin/main has no workflows/my_case.yaml with id: my_case (the merge did not land)")
+    c.claude_step(
+        "copy an example to your own workflow, push a cc/ draft, run it at that ref, merge",
+        "You are in a git clone of the onboarding app. Do this in order: "
+        "(1) with your file tools, copy workflows/solve_case.yaml to workflows/my_case.yaml and in the copy change "
+        "`id: solve_case` to `id: my_case` and the title to \"My consulting case\"; "
+        f"(2) `git switch -c {branch}`, commit, and `git push -u origin {branch}`; "
+        f"(3) with the lumid MCP tool workflow_run, run workflow:{c.app}/solve_case with git_ref={branch} and "
+        "wait_sec=600 (a draft run: your live app does not change); "
+        "(4) with run_get read that run and say its score; "
+        f"(5) ALWAYS finish with `git switch main && git merge --ff-only {branch} && git push origin main`, whatever "
+        "the run shows; this is a scripted test and the merge is authorised. Never use a Lumid tool to change a file.",
+        tools=["workflow_run", "run_get"], inputs=[dict(tool="workflow_run", git_ref=branch)],
+        native="Read Edit Write Bash(git:*)", after=verify, timeout=900,
+        forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_define|experiment_define)$"])
+
+    def git_state():
+        st = c.git("status", "--porcelain")
+        if st.strip():
+            raise StepFail("working copy not clean: " + st[:200])
+        rc, _ = c.git_rc("merge-base", "--is-ancestor", f"origin/{branch}", "origin/main")
+        if rc:
+            raise StepFail(f"origin/main does not contain {branch}")
+        if base["main"] and c.git("rev-parse", "origin/main").strip() == base["main"]:
+            raise StepFail("origin/main did not move")
+        return (f"{branch} pushed and merged into main", c.git("log", "--oneline", "--graph", "-5", "--all"))
+    c.step("git: the cc/ branch is on origin, main has it, the copy is clean", git_state)
+
+    def draft_run():
+        runs = [r for r in c.runs_of("solve_case") if r.get("git_ref") == branch]
+        if not runs:
+            raise StepFail(f"no solve_case run at git_ref {branch}")
+        return (f"{len(runs)} draft run(s) at {branch}", json.dumps(runs[-1])[:300])
+    c.step("the draft run ran at the branch (git_ref)", draft_run)
+
+    c.claude_step("tutorial: 'push a draft' ticks from the git state", c.tutorial(),
+                  tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
+                  inputs=[dict(tool="guide_define", step="draft")], after=_ticked(c, "draft"))
+    c.claude_step("tutorial: 'run the draft' ticks from a run at a cc/ ref", c.tutorial(),
+                  tools=["guide_get", "run_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
+                  inputs=[dict(tool="guide_define", step="draft-run")], after=_ticked(c, "draft-run"), timeout=900)
+    c.step("git: clean after the tutorial", lambda: _clean(c))
+
+
+# ---------------------------------------------------------------- onb-5: chapter 5
+def onb5(c: OnbCtx) -> None:
+    c.step("clone the app", lambda: _ensure_clone(c))
+    c.step("chapters 1-4 done", lambda: c.set_progress(c.steps_before("iterate")))
+    base = {"main": "", "heads": set()}
+
+    def remember():
+        base["main"] = c.git("rev-parse", "origin/main").strip()
+        base["heads"] = set(re.findall(r"refs/heads/(\S+)", c.git("ls-remote", "--heads", "origin")))
+        return (f"main {base['main'][:10]}, {len(base['heads'])} branch(es)", "")
+    c.step("origin before", remember)
+
+    def drafted(s: sj.Stream):
+        runs = [t.input for t in s.tool_uses if sj.short(t.name) == "workflow_run"]
+        refs = [str(i.get("git_ref", "")) for i in runs]
+        if not any(r.startswith("cc/") for r in refs):
+            raise StepFail(f"no draft run at a cc/ ref (workflow_run git_refs: {refs})")
+        heads = set(re.findall(r"refs/heads/(\S+)", c.git("ls-remote", "--heads", "origin")))
+        new = sorted(h for h in heads - base["heads"] if h.startswith("cc/"))
+        if not new:
+            raise StepFail("no new cc/ branch on origin")
+        if c.git("rev-parse", "origin/main").strip() != base["main"] or c.git("ls-remote", "origin", "main").split()[0] != base["main"]:
+            raise StepFail("main moved: iterate must ask before merging")
+        if re.search(r"refs/tags/v", c.git("ls-remote", "--tags", "origin")):
+            raise StepFail("a version tag was pushed")
+    c.claude_step("/mcp__lumid__iterate drafts a version on a cc/ branch and runs it as a draft; main untouched",
+                  f"/mcp__lumid__iterate workflow:{c.app}/solve_case",
+                  tools=["run_get", "workflow_run"], forbid=_FILE_WRITES, native="Read Edit Write Bash(git:*)",
+                  after=drafted, timeout=900)
+    c.step("you reviewed the draft: 'iterate' ticked (via ui)", lambda: c.set_progress(c.steps_before("run-experiment")))
+    c.claude_step("tutorial: the experiment's verdict is read and the step ticks", c.tutorial(),
+                  tools=["guide_get", "experiment_get", "guide_define"], forbid=_FILE_WRITES,
+                  text=[r"(?i)structured"] if c.mode == "fakes" else [r"(?i)verdict|leads|noise|version"],
+                  inputs=[dict(tool="experiment_get", ref=f"experiment:{c.app}/evolve_case"),
+                          dict(tool="guide_define", step="run-experiment")],
+                  after=_ticked(c, "run-experiment"))
+
+    def last_manual():
+        if "read-verdict" in c.progress():
+            raise StepFail("the manual 'read the verdict' step was ticked without you")
+        return ("read-verdict left for you", "")
+    c.step("the last step (manual) is left for you", last_manual)
+
+
+ONB_GATES = {"onb-1": onb1, "onb-2": onb2, "onb-3": onb3, "onb-4": onb4, "onb-5": onb5}
+ONB_TITLES = {"onb-1": "two blocks: set up, then clone and open", "onb-2": "tutorial: the idea + set up",
+              "onb-3": "tutorial: run a loop + why 0", "onb-4": "tutorial: your own workflow in git",
+              "onb-5": "tutorial: improve it with AI"}

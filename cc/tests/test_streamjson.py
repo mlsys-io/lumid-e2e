@@ -106,6 +106,7 @@ def test_hints():
     ("workflow_define", {"ref": "r", "enabled": True}, False),
     ("workflow_define", {"ref": "r", "enabled": True, "steps": []}, True),
     ("experiment_define", {"ref": "r", "action": "conclude"}, False),
+    ("experiment_define", {"ref": "r", "action": "conclude", "reason": "structured wins"}, False),
     ("experiment_define", {"ref": "r", "action": "fork", "yaml": "x"}, True),
     ("something_new", {"path": "a", "content": "b"}, True),
     ("workflow_run", {"ref": "r", "git_ref": "cc/x"}, False),

@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=https://xp.io/schemas/app.v2.json
+id: reaction_mechanism
+title: "4. Find a reaction mechanism (GPU)"
+about: An AI chemist works out how a real reaction happens, using a machine-learned simulator on a GPU that lum.id
+  lends the run. A separate grader scores its answer with the benchmark's own checks. About 20-40 minutes.
+notes: |
+  Observe fetches one reaction from EurekaBench (multi-step-9) at a pinned commit. Hypothesize guesses the
+  mechanism before computing anything. Act gives the agent the AIMNet2-rxn simulator in a GPU sandbox: it has no
+  shell, only the simulator's 14 commands, and it writes mechanism.json. Analyze is a measurement: EurekaBench's
+  evaluator scores six checks (PA1-PA6) in a separate sandbox the agent never saw.
+  This one is hard: the reaction has an intermediate, and even a perfect agent rarely scores full marks on barriers
+  with this simulator. More `turns` and `minutes` give the agent more room.
+run: manual
+inputs:
+  turns: '60'
+  minutes: '40'
+  usd: '2'
+steps:
+  workflows:
+  - id: observe
+    python: chem_observe
+  - id: hypothesize
+    python: chem_hypothesize
+    inputs: {work: "{{ steps.observe.work }}"}
+  - id: act
+    python: chem_act
+    inputs:
+      work: "{{ steps.observe.work }}"
+      turns: "{{ args.turns }}"
+      minutes: "{{ args.minutes }}"
+      usd: "{{ args.usd }}"
+    timeout_s: 3600
+  - id: analyze
+    module: grade_chem
+    inputs:
+      mechanism: "{{ steps.act.mechanism }}"
+      mechanism_artifact: "{{ steps.act.mechanism_artifact }}"
+feedback:
+- step: analyze
+  metrics:
+  - {name: score, better: higher}
+  - {name: pa1, better: higher}
+  - {name: pa2, better: higher}
+  - {name: pa3, better: higher}
+  - {name: pa4, better: higher}
+  - {name: pa5, better: higher}
+  - {name: pa6, better: higher}

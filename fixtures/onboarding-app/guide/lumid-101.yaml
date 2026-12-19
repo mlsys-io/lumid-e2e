@@ -1,0 +1,137 @@
+# The onboarding guide. Studio's guide rail and Claude Code's /mcp__lumid__tutorial walk the same steps.
+# Rules: at most two sentences per `say`; `then` says what you should now see; `show.target` is a Studio anchor;
+# `done_when` ticks the step from live state; `cli` is the same step in Claude Code.
+id: lumid-101
+title: Your first AI scientist
+about: Learn Lumid in about an hour. Run four research loops, then build and improve your own.
+chapters:
+
+- id: idea
+  title: The idea
+  steps:
+  - id: read-idea
+    say: "A workflow on Lumid is a research loop: Observe, Hypothesize, Act, Analyze. You improve it by running versions against each other, with AI drafting the next version."
+    show: {target: guide.resume, page: idea}
+    done_when: {manual: true}
+    then: "You should now know the four words. The page also shows what Lumid gives you."
+    cli: "agent_get ref=app:onboarding path=ui/idea.md"
+
+- id: setup
+  title: Set up (no keys)
+  steps:
+  - id: install
+    say: "Install this app. It holds the four examples and their graders."
+    show: {target: app.install}
+    do: {install: true}
+    done_when: {installed: true}
+    then: "You should now see the app in My Apps, with six workflows."
+    cli: "app_get ref=app:onboarding"
+  - id: check-setup
+    say: "Press Run on Check my setup. It borrows a sandbox, asks a model and queries the data warehouse."
+    show: {target: workflow.run, workflow: check_setup}
+    do: {run: check_setup}
+    done_when: {run_succeeded: check_setup}
+    then: "You should now see four ticks. If one is a cross, it says what to fix."
+    cli: "workflow_run ref=workflow:onboarding/check_setup wait_sec=120"
+  - id: claude-code-machine
+    say: "Open Claude Code and copy the first block, Set up this computer. You do it once per computer."
+    show: {target: claude_code.button}
+    done_when: {cc_token_exists: true}
+    then: "You should now have a Claude Code token. In a terminal, `claude mcp list` shows lumid."
+    cli: "(run in a terminal) claude mcp list"
+
+- id: operate
+  title: Run four research loops
+  steps:
+  - id: run-case
+    say: "Run Solve a consulting case. An AI answers a real case; a separate grader scores it."
+    show: {target: workflow.run, workflow: solve_case}
+    do: {run: solve_case, inputs: {case: PremierOil, question: Q4}}
+    done_when: {run_succeeded: solve_case}
+    then: "You should now see four boxes light up in turn: one per stage of the loop."
+    cli: "workflow_run ref=workflow:onboarding/solve_case wait_sec=600"
+  - id: read-case-stages
+    say: "Open the Act box. It shows the answer and the sandbox run that checked the maths."
+    show: {target: workflow.stage, workflow: solve_case, stage: act}
+    done_when: {stage_seen: solve_case}
+    then: "Analyze is marked as a measurement: it ran apart from the agent and read the answer key."
+    cli: "run_get ref=workflow:onboarding/solve_case"
+  - id: read-case-score
+    say: "Read the score and the sentence under it. The Why button asks the chat about this run."
+    show: {target: run.why, workflow: solve_case}
+    done_when: {run_scored: solve_case}
+    then: "You should now know which keypoints the answer missed."
+    cli: "run_get ref=workflow:onboarding/solve_case"
+  - id: run-polar
+    say: "Run Make code faster. An agent edits real code in a sandbox and scores each version as it goes."
+    show: {target: workflow.run, workflow: speed_up_polar}
+    do: {run: speed_up_polar, inputs: {effort: quick}}
+    done_when: {run_succeeded: speed_up_polar}
+    then: "A score of 0 is a real result here. The why says what went wrong."
+    cli: "workflow_run ref=workflow:onboarding/speed_up_polar inputs={\"effort\":\"quick\"} wait_sec=1800"
+  - id: run-tweets
+    say: "Run Turn tweets into a trading signal. It reads live data, scores tweets on a GPU, and another app backtests the trade."
+    show: {target: workflow.run, workflow: tweet_signal}
+    do: {run: tweet_signal}
+    done_when: {run_succeeded: tweet_signal}
+    then: "You should now see Analyze run by Quant Research's backtester: apps can use each other's services."
+    cli: "workflow_run ref=workflow:onboarding/tweet_signal wait_sec=2400"
+  - id: services
+    say: "Open Services. Each grader you used is listed there, with its queue."
+    show: {target: services.page}
+    done_when: {manual: true}
+    then: "You should now see grade_case and the backtester."
+    cli: "measure_instruments"
+  - id: run-chem
+    say: "Optional, harder: run Find a reaction mechanism. An AI chemist drives a simulator on a GPU."
+    show: {target: workflow.run, workflow: reaction_mechanism}
+    do: {run: reaction_mechanism}
+    done_when: {run_succeeded: reaction_mechanism}
+    then: "You should now see six checks, PA1 to PA6, in the score."
+    cli: "workflow_run ref=workflow:onboarding/reaction_mechanism wait_sec=3600"
+
+- id: implement
+  title: Make your own workflow
+  steps:
+  - id: open-in-claude-code
+    say: "Open this app in Claude Code with the second block, Open this app. It clones the app's git repo and starts Claude."
+    show: {target: claude_code.button}
+    done_when: {manual: true}
+    then: "You should now be in the app's folder, with Claude Code running."
+    cli: "(run in a terminal) the Open this app block from Studio's Claude Code dialog"
+  - id: draft
+    say: "Ask Claude Code to copy Solve a consulting case into a workflow of your own, then push it to a cc/ branch."
+    done_when: {git_pushed: "cc/*"}
+    then: "Files change through git; actions go through Lumid's tools. Claude Code never writes files through Lumid."
+    cli: "git switch -c cc/my-first-workflow && git push -u origin cc/my-first-workflow"
+  - id: draft-run
+    say: "Ask Claude Code to run your workflow at that branch. It is a draft run: your live app does not change."
+    done_when: {draft_run: solve_case}
+    then: "You should now see the run marked with its branch."
+    cli: "workflow_run ref=workflow:onboarding/solve_case git_ref=cc/my-first-workflow wait_sec=600"
+  - id: merge
+    say: "If you like it, merge the branch into main. Your app now runs your version."
+    done_when: {manual: true}
+    then: "main is live for you; a version tag publishes it for others."
+    cli: "git switch main && git merge --ff-only cc/my-first-workflow && git push"
+
+- id: evolve
+  title: Improve it with AI
+  steps:
+  - id: iterate
+    say: "In Claude Code, run /mcp__lumid__iterate on the evolve_case experiment. It drafts a new version for you to review."
+    done_when: {manual: true}
+    then: "You should now see a third version in experiments/evolve_case.yaml."
+    cli: "/mcp__lumid__iterate experiment:onboarding/evolve_case"
+  - id: run-experiment
+    say: "Open Experiments and run evolve_case. Each version runs three times on the same case."
+    show: {target: experiments.tab}
+    done_when: {experiment_verdict: evolve_case}
+    then: "You should now see a verdict: which version scored higher, and how sure Lumid is."
+    cli: "experiment_get ref=experiment:onboarding/evolve_case"
+  - id: read-verdict
+    say: "Read the verdict. A difference smaller than the noise is not a win."
+    show: {target: experiments.verdict, experiment: evolve_case}
+    done_when: {manual: true}
+    then: "That is the loop: observe, hypothesize, act, analyze, and keep the version that wins."
+    cli: "experiment_get ref=experiment:onboarding/evolve_case"

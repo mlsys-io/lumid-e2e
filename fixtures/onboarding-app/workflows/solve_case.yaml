@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://xp.io/schemas/app.v2.json
+id: solve_case
+title: "1. Solve a consulting case"
+about: An AI reads a real consulting case, plans its answer, writes it (checking the maths in a sandbox), and a
+  separate grader scores it against the casebook's answer key. About 3 minutes, free model, no keys.
+notes: |
+  Observe reads the case and the facts an interviewer would share. Hypothesize writes a plan. Act writes the
+  answer and runs its calculation in a lum.id sandbox. Analyze is a measurement: the grader reads the answer key,
+  which the agent never sees, and scores 0-100.
+  Try another case with `case` (e.g. DieselTruck, AlfaDental) and question (Q1, Q2, ...). `style` adds a
+  house style to the plan; chapter 4's experiment compares two styles.
+run: manual
+inputs:
+  case: PremierOil
+  question: Q4
+  style: ""
+steps:
+  workflows:
+  - id: observe
+    python: case_observe
+    inputs: {case: "{{ args.case }}", question: "{{ args.question }}"}
+  - id: hypothesize
+    python: case_hypothesize
+    inputs: {work: "{{ steps.observe.work }}", style: "{{ args.style }}"}
+  - id: act
+    python: case_act
+    inputs: {work: "{{ steps.observe.work }}"}
+    timeout_s: 900
+  - id: analyze
+    module: grade_case
+    inputs:
+      case: "{{ steps.observe.case }}"
+      question: "{{ steps.observe.question_id }}"
+      answer: "{{ steps.act.answer }}"
+      answer_artifact: "{{ steps.act.answer_artifact }}"
+      final_number: "{{ steps.act.final_number }}"
+feedback:
+- step: analyze
+  metrics:
+  - {name: score, better: higher}
+  - {name: keypoint_score, better: higher}
+  - {name: number_correct, better: higher}

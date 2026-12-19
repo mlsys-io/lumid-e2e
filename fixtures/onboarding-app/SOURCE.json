@@ -1,0 +1,25 @@
+{
+ "app": "onboarding",
+ "repo": "xp.io onboarding (layout v2)",
+ "commit": "2d16873cd026eb48b433f9576ad2ea0b921c41a8",
+ "files": [
+  ".xpcloud.yaml",
+  "CLAUDE.md",
+  ".claude/skills/onboarding-tutor/SKILL.md",
+  "guide/lumid-101.yaml",
+  "workflows/check_setup.yaml",
+  "workflows/solve_case.yaml",
+  "workflows/speed_up_polar.yaml",
+  "workflows/tweet_signal.yaml",
+  "workflows/reaction_mechanism.yaml",
+  "workflows/bring_your_task.yaml",
+  "experiments/evolve_case.yaml",
+  "experiments/evolve_signal.yaml",
+  "ui/start.md",
+  "ui/idea.md",
+  "ui/platform.md",
+  "ui/storage.md",
+  "ui/glossary.md",
+  "ui/troubleshooting.md"
+ ]
+}

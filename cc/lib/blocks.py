@@ -24,6 +24,59 @@ def render(resolved: dict) -> list[str]:
     return [ONCE_PER_MACHINE, f"git clone {resolved['clone_url']} && cd {app}", obj + "\n" + last]
 
 
+# ── onboarding v0.2: two blocks (lumid-auth-ui #698, src/lib/claude-code.ts buildBlocks/openBlock) ──────────
+# 1 "Set up this computer (once)"  = ONCE_PER_MACHINE (the harness never puts a token literal in it)
+# 2 "Open this <object>"            = clone only when <dir>/.git is missing, move the checkout, open in Claude Code.
+#    Idempotent: pasting it again in the same folder reuses the clone.
+
+_SAFE = re.compile(r"^[A-Za-z0-9_@%+=:,./#~-]+$")
+
+
+def sh(arg: str) -> str:
+    """Single-quote an argument unless it is plainly safe (claude-code.ts `sh`)."""
+    return arg if _SAFE.match(arg) else "'" + arg.replace("'", "'\\''") + "'"
+
+
+def dq(text: str) -> str:
+    """A double-quoted prompt for `claude "…"` (claude-code.ts `dq`)."""
+    return '"' + re.sub(r'([\\"$`])', r"\\\1", text) + '"'
+
+
+def repo_dir(clone_url: str) -> str:
+    """The folder `git clone` makes: the repo name without .git."""
+    last = clone_url.rstrip("/").split("/")[-1]
+    return re.sub(r"\.git$", "", last)
+
+
+def open_block(resolved: dict) -> str:
+    """Block 2, "Open this <object>" (claude-code.ts openBlock at #698 head f3214af4)."""
+    d = sh(repo_dir(resolved["clone_url"]) or resolved["app"])
+    co = resolved["checkout"]
+    v = sh(co["value"])
+    move = (f"cd {d} && git fetch -q origin && git switch {v} && git pull -q --ff-only" if co["kind"] == "branch"
+            else f"cd {d} && git fetch -q origin && git switch --detach {v}")
+    ref = resolved["ref"]
+    if ref.startswith("chat:") and resolved.get("session_id"):
+        last = f"claude --resume {sh(resolved['session_id'])}"
+    else:
+        last = f"claude {dq('/mcp__lumid__open ' + ref)}"
+    return f"[ -d {d}/.git ] || git clone -q {sh(resolved['clone_url'])} {d}\n{move}\n{last}"
+
+
+def render2(resolved: dict) -> list[str]:
+    """The v0.2 dialog's two blocks, in order: [set up this computer, open this object]."""
+    return [ONCE_PER_MACHINE, open_block(resolved)]
+
+
+def open_title(ref: str) -> str:
+    """Block 2's heading (claude-code.ts openTitle)."""
+    kind = ref.split(":")[0]
+    if kind == "experiment" and "#" in ref:
+        return "Open this version"
+    noun = {"app": "app", "workflow": "workflow", "run": "run", "experiment": "experiment", "chat": "conversation"}
+    return f"Open this {noun.get(kind, 'object')}"
+
+
 def split_commands(blocks: list[str]) -> list[str]:
     cmds = []
     for b in blocks:

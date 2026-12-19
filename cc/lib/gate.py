@@ -1,4 +1,4 @@
-"""CLI: gate.py <n|all> (--fakes|--live) [--keep] [--out DIR]"""
+"""CLI: gate.py <n|all|onb-N|onb> (--fakes|--live) [--keep] [--out DIR]"""
 from __future__ import annotations
 
 import argparse
@@ -10,11 +10,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from cc.lib import claude_driver  # noqa: E402
 from cc.lib.ctx import Ctx  # noqa: E402
 from cc.lib.gates import GATES, TITLES  # noqa: E402
+from cc.lib.onb import ONB_GATES, ONB_TITLES, OnbCtx  # noqa: E402
+
+
+def _pick(gate: str) -> list:
+    """(key, gate fn, title, ctx class) for each gate the argument names; [] when it names none."""
+    if gate == "all":
+        return [(n, GATES[n], TITLES[n], Ctx) for n in GATES]
+    if gate == "onb":
+        return [(n, ONB_GATES[n], ONB_TITLES[n], OnbCtx) for n in ONB_GATES]
+    if gate in ONB_GATES:
+        return [(gate, ONB_GATES[gate], ONB_TITLES[gate], OnbCtx)]
+    if gate.isdigit() and int(gate) in GATES:
+        return [(int(gate), GATES[int(gate)], TITLES[int(gate)], Ctx)]
+    return []
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="gate.sh")
-    ap.add_argument("gate", help="1..7 or all")
+    ap.add_argument("gate", help="1..7, all, onb-1..onb-5, or onb (the five onboarding gates)")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--fakes", action="store_true")
     g.add_argument("--live", action="store_true")
@@ -22,18 +36,18 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=str(Path(__file__).resolve().parents[1] / "reports"))
     a = ap.parse_args(argv)
     mode = "live" if a.live else "fakes"
-    nums = list(GATES) if a.gate == "all" else [int(a.gate)]
-    if any(n not in GATES for n in nums):
-        ap.error("gate must be 1..7 or all")
+    picked = _pick(a.gate)
+    if not picked:
+        ap.error("gate must be 1..7, all, onb-1..onb-5 or onb")
     print(f"claude: {claude_driver.claude_version()}   mode: {mode}")
     rc = 0
-    for n in nums:
-        print(f"== gate {n}: {TITLES[n]} ({mode})")
-        c = Ctx(str(n), mode, Path(a.out))
-        c.report.title = f"{TITLES[n]}; claude {claude_driver.claude_version()}"
+    for n, fn, title, ctx_cls in picked:
+        print(f"== gate {n}: {title} ({mode})")
+        c = ctx_cls(str(n), mode, Path(a.out))
+        c.report.title = f"{title}; claude {claude_driver.claude_version()}"
         try:
             c.setup()
-            GATES[n](c)
+            fn(c)
         except SystemExit:
             raise
         except Exception as e:  # setup failure is a failed gate, not a crash

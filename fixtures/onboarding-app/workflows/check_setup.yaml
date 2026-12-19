@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://xp.io/schemas/app.v2.json
+id: check_setup
+title: "0. Check my setup"
+about: Four quick checks that lum.id, a sandbox, a model and the data warehouse all work for you. Under a minute,
+  free, no keys. If one fails, the run says in words what to fix.
+run: manual
+steps: {python: check_setup}
+feedback:
+- step: check_setup
+  metrics:
+  - {name: checks_passed, better: higher}
+  - {name: sandbox_s, better: lower}

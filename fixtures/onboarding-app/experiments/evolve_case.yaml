@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://xp.io/schemas/app.v2.json
+id: evolve_case
+title: Does a house style make better consulting answers?
+workflow: solve_case
+kind: arms
+question: Does telling the planner to use a strict, numbered structure raise the grader's score?
+hypothesis: A structured plan covers more of the answer key's keypoints.
+metric: {name: score, better: higher}
+baseline: current
+min_samples: 3
+done_when: each version has 3 scored runs
+# Chapter 4: ask Claude Code (/mcp__lumid__iterate) to draft a third version here, run the experiment, read the verdict.
+versions:
+- id: current
+  title: As it is
+  about: The planner chooses its own structure.
+  inputs: {style: ""}
+- id: structured
+  title: Strict structure
+  about: The planner must use three to five numbered, non-overlapping pillars, each with one sentence of why.
+  inputs:
+    style: "Use 3-5 numbered pillars that do not overlap and together cover the question. Give one sentence of why for each."

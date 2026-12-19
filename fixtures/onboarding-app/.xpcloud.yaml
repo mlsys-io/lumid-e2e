@@ -1,0 +1,127 @@
+# yaml-language-server: $schema=https://xp.io/schemas/app.v2.json
+# onboarding: learn Lumid by running four small research loops, then building and improving your own.
+# Layout v2: this header, one file per workflow in workflows/, one per experiment in experiments/, the guide in
+# guide/. Edit THIS dotted file, never xpcloud.yaml.
+name: onboarding
+kind: agent
+fork_of: null
+version: "0.2.0"
+title: "Learn Lumid: your first AI scientist"
+display_name: "Learn Lumid: your first AI scientist"
+summary: "A guided tour for newcomers. Run four research loops (a consulting case, faster code, a trading signal
+  from tweets, a chemistry puzzle), see each one scored by a separate grader, then build and improve your own
+  with Claude Code. No keys to set up."
+icon: flask
+tags: [tutorial, onboarding, sandbox, research]
+roles:
+  - name: operator
+    description: Runs the tutorial's workflows.
+    # The publish check refuses a role without a memory_agent. The tutorial writes no knowledge in v0.2.
+    memory_agent: "onboarding"
+memory_agents:
+  - "onboarding"
+
+# Nothing is required: sandboxes come from lum.id, models from lum.id/llm. Both settings are optional.
+config_schema:
+- key: CLAUDE_TOKEN
+  label: Claude token (optional)
+  secret: true
+  required: false
+  description: A lum.id token with the claude:proxy scope. With it the agents use Claude; without it they use
+    the free models on lum.id/llm.
+- key: SBX_KEY
+  label: Your own sandbox key (optional)
+  secret: true
+  required: false
+  description: For power users only. A bk_live_ key from runmesh.ai makes the agent sandboxes run on your own
+    runmesh.ai wallet instead of lum.id's.
+
+compute:
+  budget: {usd: 10, per: total, parallel: 1}
+
+# Where each example's data comes from (the tutorial's "Storage" page explains the rules).
+data:
+- id: casebook
+  source: repo:db86775d-91b1-4752-802f-926039ae648f/mbb-casebook-cases
+  version: 1.0.7
+  mount_at: data/seed
+  description: 50 consulting cases with answer keys (example 1)
+- id: frontiercs
+  source: path:data/frontiercs
+  description: the polar_express task from FrontierCS, CC BY 4.0 (example 2)
+- id: kol_tweets
+  source: table:news.kol_tweets
+  description: live tweets from market commentators, in FinData (example 3)
+- id: kalshi_trades
+  source: table:prediction_markets.kalshi_trades
+  description: live Kalshi trades, in FinData (example 3)
+# The installer mounts datasets from this raw key only, not from `data:` (LumidOS sdk/ops/apps.py). Keep both.
+datasets:
+- id: casebook
+  repo: db86775d-91b1-4752-802f-926039ae648f/mbb-casebook-cases
+  version: 1.0.7
+  mount_at: data/seed
+  description: 50 consulting cases with answer keys (example 1)
+
+# Services this app uses from other apps: Quant Research's backtester scores example 3.
+services:
+  backtest: {use: quant-research.backtest}
+
+# The graders. Each one is a measurement service: lum.id runs it apart from the agent, as you.
+modules:
+- id: grade_case
+  title: Consulting case grader
+  about: Scores an answer to one casebook question against its answer key (keypoints, plus the final figure
+    for a numbers question). 0-100.
+  command: commands/grade_case.py:run
+  inputs:
+    case: the case's short name (e.g. PremierOil_PK21)
+    question: the question id (Q1, Q2, ...)
+    answer: the answer text, when it is short
+    answer_artifact: the artifact id holding the answer, when it is long
+    final_number: the answer's final figure in base units (numbers questions)
+  limits: {memory: 1Gi, timeout_s: 600}
+  share: you
+- id: grade_polar
+  title: polar_express grader
+  about: Applies a patch to the FrontierCS polar_express task and runs its official evaluator in a fresh
+    sandbox the agent never saw. Higher is better.
+  command: commands/grade_polar.py:run
+  inputs:
+    patch: the patch text, when it is short
+    patch_artifact: the artifact id holding the patch, when it is long
+  limits: {memory: 1Gi, timeout_s: 1800}
+  share: you
+- id: grade_chem
+  title: Reaction mechanism grader
+  about: Scores a proposed reaction mechanism (EurekaBench multi-step-9) on six checks, PA1-PA6. 0-100.
+  command: commands/grade_chem.py:run
+  inputs:
+    mechanism: the mechanism JSON, when it is short
+    mechanism_artifact: the artifact id holding it, when it is long
+  limits: {memory: 2Gi, timeout_s: 1800}
+  share: you
+
+# Easiest first: the order Studio lists them in.
+workflow_order: [check_setup, solve_case, speed_up_polar, tweet_signal, reaction_mechanism, bring_your_task]
+
+pages:
+- id: start
+  title: Start here
+  file: ui/start.md
+- id: idea
+  title: The idea
+  file: ui/idea.md
+- id: platform
+  title: What Lumid gives you
+  file: ui/platform.md
+- id: storage
+  title: Where things live
+  file: ui/storage.md
+- id: glossary
+  title: Words
+  file: ui/glossary.md
+  hidden: true
+- id: troubleshooting
+  title: When something goes wrong
+  file: ui/troubleshooting.md

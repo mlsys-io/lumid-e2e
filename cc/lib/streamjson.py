@@ -188,8 +188,9 @@ def assert_next_step_hints(s: Stream) -> None:
 FILE_WRITE_TOOL_RE = re.compile(
     r"(write_file|edit_file|create_file|put_file|save_file|upload_file|file_write|fs_write|app_push|app_update"
     r"|app_add_skill|app_new|workflow_save|save_artifact)", re.I)
-# Tools that accept a closed set of keys only (no definition fields).
-CLOSED_INPUTS = {"workflow_define": {"ref", "enabled"}, "experiment_define": {"ref", "action"}}
+# Tools that accept a closed set of keys only (no definition fields). experiment_define's `reason` is a note
+# recorded with the action (LumidOS sdk/ops/workflows.py), not a definition.
+CLOSED_INPUTS = {"workflow_define": {"ref", "enabled"}, "experiment_define": {"ref", "action", "reason"}}
 
 
 def file_writes(s: Stream) -> list[str]:

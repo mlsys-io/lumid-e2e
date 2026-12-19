@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://xp.io/schemas/app.v2.json
+id: evolve_signal
+title: Do the tweets beat doing nothing clever?
+workflow: tweet_signal
+kind: arms
+question: Does a strategy built from a commentator's tweets make more trading profit than always buying YES?
+hypothesis: The tweets carry a little information about the next day's bitcoin price.
+metric: {name: net_realized_ticks, better: higher}
+baseline: always_long
+min_samples: 3
+done_when: each version has 3 settled backtests on real tape
+# Read profit from trading and from settlement apart: one settlement once made 99% of a profit.
+versions:
+- id: always_long
+  title: Control (no tweets)
+  about: Buys YES at the open and holds to settlement. Reads no tweets.
+  inputs: {control: always_long}
+- id: tweets
+  title: Tweets signal
+  about: Scores the tweets with an open model and trades on their engagement-weighted lean.
+  inputs: {control: ""}
