@@ -106,6 +106,7 @@ def test_hints():
     ("workflow_define", {"ref": "r", "enabled": True}, False),
     ("workflow_define", {"ref": "r", "enabled": True, "steps": []}, True),
     ("experiment_define", {"ref": "r", "action": "conclude"}, False),
+    ("experiment_define", {"ref": "r", "action": "conclude", "reason": "structured wins"}, False),
     ("experiment_define", {"ref": "r", "action": "fork", "yaml": "x"}, True),
     ("something_new", {"path": "a", "content": "b"}, True),
     ("workflow_run", {"ref": "r", "git_ref": "cc/x"}, False),
@@ -136,3 +137,22 @@ def test_text_contains():
     sj.assert_text_contains(s, r"hello \d+")
     with pytest.raises(sj.StreamAssertionError):
         sj.assert_text_contains(s, "absent")
+
+
+def test_the_models_own_shell_errors_are_not_tool_errors():
+    # onb-4 12-19: the model's compound sed was refused by Claude Code's permission check
+    s = ev(INIT, use("Bash", {"command": "a && sed x"}, id="b1"),
+           res("This Bash command contains multiple operations. The following part requires approval: sed", True, "b1"),
+           use("Bash", {"command": "cat <(x)"}, id="b2"),
+           res("A command used as a file in this command can't be checked before it runs", True, "b2"),
+           use("Bash", {"command": "ls commands"}, id="b3"), res("Exit code 2", True, "b3"), OK)
+    sj.assert_no_is_error(s)
+    assert [r.tool_use_id for r in sj.shell_errors(s)] == ["b1", "b2", "b3"]
+
+
+def test_listed_permission_denials_are_skipped_but_mcp_errors_still_fail():
+    denied = dict(OK, permission_denials=[{"tool_name": "Write", "tool_use_id": "w1"}])
+    sj.assert_no_is_error(ev(INIT, use("Write", id="w1"), res("denied", True, "w1"), denied))
+    with pytest.raises(sj.StreamAssertionError, match="requires approval"):
+        # an MCP tool's error is always a real one
+        sj.assert_no_is_error(ev(INIT, use(N + "guide_get", id="m1"), res("requires approval", True, "m1"), OK))

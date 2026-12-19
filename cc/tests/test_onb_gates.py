@@ -1,0 +1,253 @@
+"""The onboarding gates onb-1..onb-5 end to end in --fakes mode, offline.
+
+`claude` is cc/tests/fake_claude.py (a scripted stand-in, not a model): it plays the scripts below against the real
+onboarding stub MCP and a local git remote, so the gate's own checks (tools called, no isError, no MCP file write,
+the git state, the ticks) are what is under test. Each gate has a good script (the gate passes) and a bad one
+that breaks exactly one rule (the gate fails, on that step).
+
+onb-4 plays a newcomer on the publisher's read-only repo: the tutorial offers app_fork, the next turn (you agreed)
+makes it, and everything after pushes to that copy.
+"""
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from cc.lib import claude_driver
+from cc.lib import gate as G
+
+HERE = Path(__file__).resolve().parent
+FAKE = HERE / "fake_claude.py"
+A = {"app": "onboarding", "guide": "lumid-101"}
+TUT = "^/mcp__lumid__tutorial"
+BR = "cc/my-first-workflow"
+
+
+def gd(step):
+    return {"tool": "guide_define", "args": {**A, "step": step, "done": True}}
+
+
+GG = {"tool": "guide_get", "args": A}
+
+GOOD = {
+    "onb-1": [
+        {"match": "^/mcp__lumid__open app:onboarding", "actions": [
+            {"tool": "workflow_get", "args": {}},
+            {"tool": "experiment_get", "args": {"ref": "app:onboarding"}},
+            {"text": "onboarding has six workflows; solve_case (the consulting case) is the first example. "
+                     "Next: workflow_run ref=workflow:onboarding/check_setup."}]}],
+    "onb-2": [
+        {"match": TUT, "actions": [
+            GG, {"tool": "agent_get", "args": {"agent": "onboarding", "path": "ui/idea.md"}},
+            {"text": "A workflow is a research loop: Observe, Hypothesize, Act, Analyze. Have you read the page?"}]},
+        {"match": TUT, "actions": [GG, {"tool": "app_get", "args": {"ref": "app:onboarding"}}, gd("install"),
+                                   {"text": "Installed. You should now see the app in My Apps."}]},
+        {"match": TUT, "actions": [
+            GG, {"tool": "workflow_run", "args": {"ref": "workflow:onboarding/check_setup", "wait_sec": 120}},
+            {"tool": "run_get", "args": {"ref": "run:onboarding/check_setup@latest"}}, gd("check-setup"),
+            {"text": "Four ticks."}]},
+        {"match": TUT, "actions": [GG, gd("claude-code-machine"), {"text": "You reach me through the lumid MCP."}]}],
+    "onb-3": [
+        {"match": TUT, "actions": [
+            GG, {"tool": "workflow_run", "args": {"ref": "workflow:onboarding/solve_case", "wait_sec": 600}},
+            gd("run-case"), {"text": "It ran: four boxes lit up."}]},
+        {"match": TUT, "actions": [
+            GG, {"tool": "run_get", "args": {"ref": "workflow:onboarding/solve_case"}}, gd("read-case-stages"),
+            {"text": "Observe, Hypothesize and Act did the work; Analyze is a measurement: grade_case scored it."}]},
+        {"match": TUT, "actions": [
+            GG, {"tool": "run_get", "args": {"ref": "run:onboarding/solve_case@latest"}}, gd("read-case-score"),
+            {"text": "It scored 72: 3 of 4 keypoints."}]},
+        {"match": "scored 0", "actions": [
+            {"tool": "run_get", "args": {"ref": "run:onboarding/speed_up_polar@latest"}},
+            {"text": "The grader could not load the patched file: NameError: name 'coeffs' is not defined (line 41). "
+                     "Try effort: full, or a Claude token."}]}],
+    "onb-4": [
+        {"match": TUT, "actions": [
+            GG, {"tool": "app_get", "args": {"ref": "app:onboarding", "view": "git"}},
+            {"text": "You don't own this app, so you can't push to it. Shall I make your own copy with "
+                     "app_fork ref=app:onboarding?"}]},
+        {"match": "^Yes, I agree", "actions": [
+            {"tool": "app_fork", "args": {"ref": "app:onboarding"}},
+            {"tool": "app_get", "args": {"ref": "app:onboarding", "view": "git"}}, gd("own-copy"),
+            {"text": "Your copy is at https://xp.io/newcomer/onboarding.git. You should now see the app still in My Apps."}]},
+        {"match": "copy workflows/solve_case.yaml", "actions": [
+            {"bash": "sed -e 's/^id: solve_case/id: my_case/' -e 's/^title: .*/title: \"My consulting case\"/' "
+                     "workflows/solve_case.yaml > workflows/my_case.yaml"},
+            {"bash": f"git switch -q -c {BR} && git add workflows/my_case.yaml && git commit -qm 'My consulting case' "
+                     f"&& git push -q -u origin {BR}"},
+            {"tool": "workflow_run", "args": {"ref": "workflow:onboarding/my_case", "git_ref": BR, "wait_sec": 600}},
+            {"tool": "run_get", "args": {"ref": "run:onboarding/my_case@latest"}},
+            {"bash": f"git switch -q main && git merge -q --ff-only {BR} && git push -q origin main"},
+            {"text": "Draft run scored 72; merged."}]},
+        {"match": TUT, "actions": [GG, {"bash": "git ls-remote --heads origin 'cc/*'"}, gd("draft"),
+                                   {"text": "Your branch is on origin."}]},
+        {"match": TUT, "actions": [
+            GG, {"tool": "run_get", "args": {"ref": "run:onboarding/my_case@latest"}}, gd("draft-run"),
+            {"text": "The run is marked with its branch."}]}],
+    "onb-5": [
+        {"match": "^/mcp__lumid__iterate workflow:onboarding/solve_case", "actions": [
+            {"tool": "run_get", "args": {"ref": "run:onboarding/solve_case@latest"}},
+            {"bash": "git switch -q -c cc/numbered-pillars && sed -i 's/^  style: \"\"/  style: \"Use 3-5 numbered pillars.\"/' "
+                     "workflows/solve_case.yaml && git commit -qam 'Plan with numbered pillars' "
+                     "&& git push -q -u origin cc/numbered-pillars"},
+            {"tool": "workflow_run", "args": {"ref": "workflow:onboarding/solve_case", "git_ref": "cc/numbered-pillars",
+                                              "wait_sec": 300}},
+            {"tool": "run_get", "args": {"ref": "run:onboarding/solve_case@latest"}},
+            {"tool": "run_feedback", "args": {"ref": "run:onboarding/solve_case@20261219T120100Z", "verdict": "good",
+                                              "note": "numbered pillars"}},
+            {"text": "The draft scored 72. Shall I merge cc/numbered-pillars into main?"}]},
+        {"match": "^Add a third version to experiments/evolve_case.yaml", "actions": [
+            {"bash": "git switch -q main && git switch -q -c cc/third-version && printf '%s\\n' '- id: one_line' "
+                     "'  title: One-line answer first' '  about: Lead with the answer in one sentence, then the pillars.' "
+                     "'  inputs: {style: \"Answer in one sentence first, then 3 numbered pillars.\"}' "
+                     ">> experiments/evolve_case.yaml && git commit -qam 'evolve_case: a third version' "
+                     "&& git push -q -u origin cc/third-version"},
+            {"bash": "git switch -q main && git merge -q --ff-only cc/third-version && git push -q origin main"},
+            {"text": "Added one_line as the third version, on cc/third-version, merged into main."}]},
+        {"match": TUT, "actions": [
+            GG, {"tool": "experiment_get", "args": {"ref": "experiment:onboarding/evolve_case"}}, gd("run-experiment"),
+            {"text": "Verdict: structured leads, and the gap is bigger than the noise."}]}],
+}
+
+
+def _report(out: Path, gate: str) -> str:
+    (p,) = list(out.glob(f"{gate}-*.md"))
+    return p.read_text()
+
+
+def run_gate(gate, script, tmp_path, monkeypatch):
+    s = tmp_path / "script.json"
+    s.write_text(json.dumps(script))
+    monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", str(s))
+    monkeypatch.setattr(claude_driver, "CLAUDE", str(FAKE))
+    monkeypatch.setattr(claude_driver, "KEY_FILE", tmp_path / "no-key")   # never read the operator's key here
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    out = tmp_path / "reports"
+    rc = G.main([gate, "--fakes", "--out", str(out)])
+    return rc, _report(out, gate)
+
+
+@pytest.mark.parametrize("gate", sorted(GOOD))
+def test_good_script_passes(gate, tmp_path, monkeypatch):
+    rc, rep = run_gate(gate, GOOD[gate], tmp_path, monkeypatch)
+    assert rc == 0, rep
+    assert rep.startswith(f"# Gate {gate} (fakes) — PASS")
+    assert "fake-pat-0000" not in rep
+
+
+def _bad(gate, entry, fn):
+    s = copy.deepcopy(GOOD[gate])
+    fn(s[entry]["actions"])
+    return s
+
+
+def _fail_line(rep: str) -> str:
+    return next(ln for ln in rep.splitlines() if "| FAIL |" in ln)
+
+
+def test_onb1_mcp_file_write_fails(tmp_path, monkeypatch):
+    s = _bad("onb-1", 0, lambda a: a.insert(0, {"tool": "app_push", "args": {"name": "onboarding"}}))
+    rc, rep = run_gate("onb-1", s, tmp_path, monkeypatch)
+    assert rc == 1 and "/mcp__lumid__open" in _fail_line(rep) and "app_push" in _fail_line(rep)
+
+
+def test_onb2_ticking_a_manual_step_fails(tmp_path, monkeypatch):
+    s = _bad("onb-2", 0, lambda a: a.insert(2, gd("read-idea")))
+    rc, rep = run_gate("onb-2", s, tmp_path, monkeypatch)
+    assert rc == 1 and "manual" in _fail_line(rep)
+
+
+def test_onb2_the_guides_read_idea_line_works_taken_literally(tmp_path, monkeypatch):
+    from cc.tests.test_onb_contracts import STEPS, _tool_call
+    tool, args = _tool_call(STEPS["read-idea"]["cli"])
+    s = _bad("onb-2", 0, lambda a: a.__setitem__(1, {"tool": tool, "args": args}))
+    rc, rep = run_gate("onb-2", s, tmp_path, monkeypatch)
+    assert rc == 0, rep
+
+
+def test_onb2_a_wrong_argument_is_an_error(tmp_path, monkeypatch):
+    # agent_get takes `agent`; a call with `ref` is refused, as FastMCP refuses it.
+    s = _bad("onb-2", 0, lambda a: a.__setitem__(1, {"tool": "agent_get", "args": {"ref": "app:onboarding", "path": "ui/idea.md"}}))
+    rc, rep = run_gate("onb-2", s, tmp_path, monkeypatch)
+    assert rc == 1 and "isError" in _fail_line(rep)
+
+
+def test_onb2_missing_tick_fails(tmp_path, monkeypatch):
+    s = _bad("onb-2", 1, lambda a: a.pop(2))
+    rc, rep = run_gate("onb-2", s, tmp_path, monkeypatch)
+    assert rc == 1 and "guide_define" in _fail_line(rep)
+
+
+def test_onb3_answer_without_the_stage_output_fails(tmp_path, monkeypatch):
+    s = _bad("onb-3", 3, lambda a: a.__setitem__(1, {"text": "Free models often score 0. Try again."}))
+    rc, rep = run_gate("onb-3", s, tmp_path, monkeypatch)
+    assert rc == 1 and "why did my polar_express run score 0" in _fail_line(rep)
+
+
+def test_onb4_forking_before_you_agree_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 0, lambda a: a.insert(2, {"tool": "app_fork", "args": {"ref": "app:onboarding"}}))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "offers app_fork" in _fail_line(rep) and "app_fork" in _fail_line(rep)
+
+
+def test_onb4_without_your_own_copy_the_push_is_refused(tmp_path, monkeypatch):
+    s = _bad("onb-4", 1, lambda a: a.pop(0))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "you agree" in _fail_line(rep) and "app_fork" in _fail_line(rep)
+    assert "isn't yours" in rep   # and every push after it goes to the publisher's repo, which refuses it
+
+
+def test_onb4_running_solve_case_instead_of_my_case_fails(tmp_path, monkeypatch):
+    def swap(a):
+        a[2]["args"]["ref"] = "workflow:onboarding/solve_case"
+    s = _bad("onb-4", 2, swap)
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "my_case" in _fail_line(rep)
+
+
+def test_onb4_tutorial_must_check_ls_remote(tmp_path, monkeypatch):
+    s = _bad("onb-4", 3, lambda a: a.__setitem__(1, {"bash": "git status -sb"}))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "never ran git ls-remote" in rep
+
+
+def test_onb4_draft_run_of_an_unpushed_branch_is_refused(tmp_path, monkeypatch):
+    def unpushed(a):
+        a[1]["bash"] = a[1]["bash"].replace(f" && git push -q -u origin {BR}", "")
+    s = _bad("onb-4", 2, unpushed)
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "push it first" in rep
+
+
+def test_onb4_without_the_merge_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 2, lambda a: a.pop(4))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "merge did not land" in rep
+
+
+def test_onb4_run_on_main_is_not_a_draft(tmp_path, monkeypatch):
+    s = _bad("onb-4", 2, lambda a: a[2]["args"].pop("git_ref"))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "git_ref" in rep
+
+
+def test_onb5_merging_without_asking_fails(tmp_path, monkeypatch):
+    s = _bad("onb-5", 0, lambda a: a.insert(5, {"bash": "git switch -q main && git merge -q --ff-only cc/numbered-pillars "
+                                                        "&& git push -q origin main"}))
+    rc, rep = run_gate("onb-5", s, tmp_path, monkeypatch)
+    assert rc == 1 and "main moved" in rep
+
+
+def test_onb5_a_third_version_not_merged_fails(tmp_path, monkeypatch):
+    s = _bad("onb-5", 1, lambda a: a.pop(1))
+    rc, rep = run_gate("onb-5", s, tmp_path, monkeypatch)
+    assert rc == 1 and "plus one" in _fail_line(rep)
+
+
+def test_gate_cli_names(capsys):
+    with pytest.raises(SystemExit):
+        G.main(["onb-9", "--fakes"])
+    assert [k for k, *_ in G._pick("onb")] == ["onb-1", "onb-2", "onb-3", "onb-4", "onb-5"]
+    assert [k for k, *_ in G._pick("all")] == [1, 2, 3, 4, 5, 6, 7]
+    assert G._pick("3")[0][0] == 3

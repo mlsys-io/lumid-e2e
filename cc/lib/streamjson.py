@@ -138,8 +138,19 @@ def assert_tools_not_called(s: Stream, forbidden: Iterable[str]) -> None:
                 _fail(f"forbidden tool called: {t.name}")
 
 
+# The model's own shell work is not the product: a non-zero exit while it explores (`ls` of a
+# folder the clone lacks) or Claude Code's permission check refusing a compound command is the
+# model's business, and the gate's after-checks hold it to the outcome. Seen in onb-4/onb-5 12-19.
+# The rule covers every other tool, the lumid MCP tools above all.
+def shell_errors(s: Stream) -> list[ToolResult]:
+    denied = {d.get("tool_use_id") for d in s.result.get("permission_denials") or [] if isinstance(d, dict)}
+    shell = {t.id for t in s.tool_uses if t.name == "Bash"}
+    return [r for r in s.tool_results if r.is_error and (r.tool_use_id in shell or r.tool_use_id in denied)]
+
+
 def assert_no_is_error(s: Stream) -> None:
-    bad = [r for r in s.tool_results if r.is_error]
+    skip = {r.tool_use_id for r in shell_errors(s)}
+    bad = [r for r in s.tool_results if r.is_error and r.tool_use_id not in skip]
     if bad:
         _fail(f"{len(bad)} tool result(s) with isError: {bad[0].text[:160]!r}")
 
@@ -188,8 +199,9 @@ def assert_next_step_hints(s: Stream) -> None:
 FILE_WRITE_TOOL_RE = re.compile(
     r"(write_file|edit_file|create_file|put_file|save_file|upload_file|file_write|fs_write|app_push|app_update"
     r"|app_add_skill|app_new|workflow_save|save_artifact)", re.I)
-# Tools that accept a closed set of keys only (no definition fields).
-CLOSED_INPUTS = {"workflow_define": {"ref", "enabled"}, "experiment_define": {"ref", "action"}}
+# Tools that accept a closed set of keys only (no definition fields). experiment_define's `reason` is a note
+# recorded with the action (LumidOS sdk/ops/workflows.py), not a definition.
+CLOSED_INPUTS = {"workflow_define": {"ref", "enabled"}, "experiment_define": {"ref", "action", "reason"}}
 
 
 def file_writes(s: Stream) -> list[str]:

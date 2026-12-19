@@ -1,0 +1,156 @@
+{
+ "version": "0.2.0",
+ "pages": [
+  {
+   "id": "start",
+   "title": "Start here",
+   "heading": "Learn Lumid: your first AI scientist",
+   "hidden": false
+  },
+  {
+   "id": "idea",
+   "title": "The idea",
+   "heading": "The idea",
+   "hidden": false
+  },
+  {
+   "id": "platform",
+   "title": "What Lumid gives you",
+   "heading": "What Lumid gives you",
+   "hidden": false
+  },
+  {
+   "id": "storage",
+   "title": "Where things live",
+   "heading": "Where things live",
+   "hidden": false
+  },
+  {
+   "id": "glossary",
+   "title": "Words",
+   "heading": "Words",
+   "hidden": true
+  },
+  {
+   "id": "troubleshooting",
+   "title": "When something goes wrong",
+   "heading": "When something goes wrong",
+   "hidden": false
+  }
+ ],
+ "workflows": {
+  "bring_your_task": {
+   "title": "5. Check a task of your own",
+   "stages": []
+  },
+  "check_setup": {
+   "title": "0. Check my setup",
+   "stages": []
+  },
+  "reaction_mechanism": {
+   "title": "4. Find a reaction mechanism (GPU)",
+   "stages": [
+    {
+     "id": "observe"
+    },
+    {
+     "id": "hypothesize"
+    },
+    {
+     "id": "act"
+    },
+    {
+     "id": "analyze",
+     "module": "grade_chem"
+    }
+   ]
+  },
+  "solve_case": {
+   "title": "1. Solve a consulting case",
+   "stages": [
+    {
+     "id": "observe"
+    },
+    {
+     "id": "hypothesize"
+    },
+    {
+     "id": "act"
+    },
+    {
+     "id": "analyze",
+     "module": "grade_case"
+    }
+   ]
+  },
+  "speed_up_polar": {
+   "title": "2. Make code faster and more accurate (polar_express)",
+   "stages": [
+    {
+     "id": "observe"
+    },
+    {
+     "id": "hypothesize"
+    },
+    {
+     "id": "act"
+    },
+    {
+     "id": "analyze",
+     "module": "grade_polar"
+    }
+   ]
+  },
+  "tweet_signal": {
+   "title": "3. Turn tweets into a trading signal",
+   "stages": [
+    {
+     "id": "observe"
+    },
+    {
+     "id": "hypothesize"
+    },
+    {
+     "id": "act"
+    },
+    {
+     "id": "analyze",
+     "module": "backtest"
+    }
+   ]
+  }
+ },
+ "experiments": {
+  "evolve_case": {
+   "workflow": "solve_case",
+   "versions": [
+    "current",
+    "structured"
+   ]
+  },
+  "evolve_signal": {
+   "workflow": "tweet_signal",
+   "versions": [
+    "always_long",
+    "tweets"
+   ]
+  }
+ },
+ "modules": [
+  {
+   "id": "grade_case",
+   "title": "Consulting case grader"
+  },
+  {
+   "id": "grade_polar",
+   "title": "polar_express grader"
+  },
+  {
+   "id": "grade_chem",
+   "title": "Reaction mechanism grader"
+  }
+ ],
+ "services": {
+  "backtest": "quant-research.backtest"
+ }
+}
