@@ -497,13 +497,27 @@ def onb3(c: OnbCtx) -> None:
                   tools=["guide_get", "run_get", "guide_define"], forbid=_FILE_WRITES,
                   text=[r"\b72\b"] if c.mode == "fakes" else [r"\d"],
                   inputs=[dict(tool="guide_define", step="read-case-score")], after=_ticked(c, "read-case-score"))
-    c.claude_step("tutor: why did my polar_express run score 0? (cites the run's stage output)",
-                  "My last 'Make code faster' run (workflow speed_up_polar in the onboarding app) scored 0. Why? "
-                  "Answer from my run, not a guess.",
-                  tools=["run_get"], forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_run|guide_define)$"],
-                  after=_all(_cites_stage_output, _answer_matches(r"coeffs|NameError|line 41")) if c.mode == "fakes"
-                  else _cites_stage_output)
+    if c.mode != "fakes" and not _has_runs(c, "speed_up_polar"):
+        c.skip("tutor: why did my polar_express run score 0? (cites the run's stage output)",
+               "this account has no speed_up_polar run to explain (a fresh account; this pass starts no polar run)")
+    else:
+        c.claude_step("tutor: why did my polar_express run score 0? (cites the run's stage output)",
+                      "My last 'Make code faster' run (workflow speed_up_polar in the onboarding app) scored 0. Why? "
+                      "Answer from my run, not a guess.",
+                      tools=["run_get"], forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_run|guide_define)$"],
+                      after=_all(_cites_stage_output, _answer_matches(r"coeffs|NameError|line 41")) if c.mode == "fakes"
+                      else _cites_stage_output)
     c.step("git: the clone is untouched", lambda: _clean(c))
+
+
+def _has_runs(c: OnbCtx, wf: str) -> bool:
+    """Live: whether the account has any run of this workflow (the runs list, as the account)."""
+    try:
+        d = c._api("GET", f"/api/v1/me/runs?workflow={c.app}:{wf}&limit=1")
+    except Exception:  # noqa: BLE001 - unknown means try the step
+        return True
+    rows = d.get("runs", d) if isinstance(d, dict) else d
+    return bool(rows)
 
 
 _STOP = {"polar_express", "evaluator", "speed_up_polar", "workflow", "score", "scored", "analyze", "measurement"}
