@@ -1,13 +1,22 @@
-# Learn Lumid: your first AI scientist
+# Your first AI scientist
 
-In about an hour you will run four small research loops, read how each was scored, then build and improve one of your own.
-You need no keys. Sandboxes come from lum.id, and the models are free.
-One exception: the consulting grader asks Claude, about $0.01 a grade, from your lum.id budget.
+Run four small research loops, see how each is scored, then build and improve your own.
+You need only your lum.id sign-in. lum.id lends each run its computers and its model.
 
-**Press "Start the guide"** at the top right of this page. It shows each step and ticks it off as you go.
-If you closed it, the same place says "Resume guide".
+**Press "Start the guide"** at the top right. It walks you through every step and ticks each one off.
 
-## Step 0: check your setup
+## The idea
+
+Every example is the same loop of four boxes:
+
+1. **Observe**: gather what is known.
+2. **Hypothesize**: decide what to try.
+3. **Act**: do it, on a computer lum.id lends the run.
+4. **Analyze**: a separate grader scores it. The agent cannot see or change the grader.
+
+To improve a loop, you run two versions side by side. This is an **experiment**, and it ends in a verdict.
+
+## First: check your setup
 
 ```lumid:action
 label: Check my setup
@@ -18,26 +27,27 @@ loop: check_setup
 
 ## The four examples, easiest first
 
-| Example | What happens | Time | Compute |
-|---|---|---|---|
-| 1. Solve a consulting case | An AI answers a real case; a grader checks it against the answer key | ~3 min | CPU sandbox |
-| 2. Make code faster | An agent edits a numerical routine and scores each version | 10-30 min | CPU sandboxes |
-| 3. Tweets to a trading signal | Live tweets are scored on a GPU; another app backtests the trade | ~5 min | a lent GPU (a third of a card) |
-| 4. Find a reaction mechanism | An AI chemist drives a simulator on a GPU | 20-40 min | a lent GPU (a third of a card) |
-
-Examples 3 and 4 run on a GPU that lum.id lends the run, like the other sandboxes. You need no GPU of your own.
-If every GPU is busy, the run waits up to about 5 minutes, then says so.
-
-Each one is drawn as the same four boxes: **Observe → Hypothesize → Act → Analyze**.
-Analyze is always a separate grader, which the agent cannot see or change.
+| Example | Time |
+|---|---|
+| Solve a consulting case | about 2 min |
+| Turn tweets into a trading signal (GPU) | about 5 min |
+| Make code faster | 15 to 30 min |
+| Find a reaction mechanism (GPU) | 15 to 30 min |
 
 ```lumid:native
 key: app-workflows
 ```
 
+## If something goes wrong
+
+The run page says what happened, in words.
+
+- **No money left for sandboxes today**: close sandboxes you no longer use, or try after 00:00 UTC.
+- **A score of 0**: read the reason under the score. It names what failed.
+- **Every GPU was busy**: the tweets example uses the free model instead. Run again later for the GPU.
+
 ```lumid:ask
 prompts:
-  - Which example should I run first, and what will I see?
-  - Explain the four boxes of a workflow in plain words
-  - What does it cost me to run these?
+  - Which example should I run first?
+  - My last run failed. What happened?
 ```

@@ -11,13 +11,13 @@
      "id": "read-idea",
      "say": "A workflow on Lumid is a research loop: Observe, Hypothesize, Act, Analyze. You improve it by running versions against each other, with AI drafting the next version.",
      "show": {
-      "page": "idea"
+      "page": "start"
      },
      "done_when": {
       "manual": true
      },
-     "then": "You should now know the four words. The page also shows what Lumid gives you.",
-     "cli": "agent_get agent=onboarding path=ui/idea.md"
+     "then": "You should now know the four words of the loop.",
+     "cli": "agent_get agent=onboarding path=ui/start.md"
     }
    ]
   },
