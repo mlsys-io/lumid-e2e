@@ -5,7 +5,7 @@
 name: onboarding
 kind: agent
 fork_of: null
-version: "0.2.17"
+version: "0.2.24"
 title: "Learn Lumid: your first AI scientist"
 display_name: "Learn Lumid: your first AI scientist"
 summary: "A guided tour for newcomers. Run four research loops (a consulting case, faster code, a trading signal
