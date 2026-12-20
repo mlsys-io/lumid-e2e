@@ -5,6 +5,7 @@ A known mismatch is a strict xfail naming it: when it is fixed the test XPASSes,
 (The guide/MCP ones found in the first review are fixed: app guide e685055, LumidOS #269 f2239fc.)
 Drift tests compare with local checkouts and skip when they are absent:
   CC_ONB_APP_SRC   the onboarding app checkout          (default /proj/onboarding-work/app-repo)
+  CC_ONB_APP_REF   the app version the fixture follows   (default: its newest v* tag)
   CC_UI_ROOT       lumid-auth-ui at #698 (onb/ui)        (default /proj/lumid_ui-wt-onb-ui)
   CC_LUMIDOS_ROOT  LumidOS at #269 (onb/os-mcp)          (default /proj/lumidos-wt-onb-mcp)
 """
@@ -13,6 +14,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -47,11 +49,36 @@ need_yaml = pytest.mark.skipif(yaml is None, reason="PyYAML not installed")
 
 # ── the copies this repo keeps ────────────────────────────────────────────────
 
-@pytest.mark.skipif(not (APP_SRC / "guide").is_dir(), reason="no onboarding app checkout (CC_ONB_APP_SRC)")
+def _app_ref() -> str:
+    """The app version the fixture follows: CC_ONB_APP_REF, else the newest v* tag of the checkout (what is
+    published), else its HEAD. Not the working tree: the app's author commits ahead of a release, and an unreleased
+    commit is not what users get (v0.2.34-1-g3a74ab0 broke the copy test while v0.2.34 was the live app)."""
+    if os.environ.get("CC_ONB_APP_REF"):
+        return os.environ["CC_ONB_APP_REF"]
+    tags = subprocess.run(["git", "-C", str(APP_SRC), "tag", "-l", "v*", "--sort=-v:refname"],
+                          capture_output=True, text=True).stdout.split()
+    return tags[0] if tags else "HEAD"
+
+
+def _app_file(ref: str, rel: str) -> bytes:
+    return subprocess.run(["git", "-C", str(APP_SRC), "show", f"{ref}:{rel}"], capture_output=True, check=True).stdout
+
+
+@pytest.mark.skipif(not (APP_SRC / ".git").exists(), reason="no onboarding app checkout (CC_ONB_APP_SRC)")
 @pytest.mark.parametrize("rel", FILES)
 def test_fixture_matches_the_app(rel):
-    assert (FIXTURE / rel).read_bytes() == (APP_SRC / rel).read_bytes(), \
-        f"{rel} drifted: python3 -m cc.lib.onb_fixture {APP_SRC}"
+    ref = _app_ref()
+    assert (FIXTURE / rel).read_bytes() == _app_file(ref, rel), \
+        f"{rel} drifted from the app at {ref}: python3 -m cc.lib.onb_fixture {APP_SRC} {ref}"
+
+
+@pytest.mark.skipif(not (APP_SRC / ".git").exists(), reason="no onboarding app checkout (CC_ONB_APP_SRC)")
+def test_fixture_names_the_app_commit_it_was_copied_from():
+    ref = _app_ref()
+    sha = subprocess.run(["git", "-C", str(APP_SRC), "rev-parse", f"{ref}^{{commit}}"],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    assert json.loads((FIXTURE / "SOURCE.json").read_text())["commit"] == sha, \
+        f"SOURCE.json is not the app at {ref}: python3 -m cc.lib.onb_fixture {APP_SRC} {ref}"
 
 
 @need_yaml
@@ -163,13 +190,19 @@ def _tool_call(cli: str):
     """`tool key=value ...` -> (tool, args); None when the line is a git/shell/slash command.
 
     A run step reads "workflow_run ... wait_sec=240, then run_get ref=run:... every few minutes" (app v0.2.19):
-    the call is the part before ", then"; _follow_up checks the rest."""
+    the call is the part before ", then"; _follow_up checks the rest.
+    Since v0.2.34 draft-run opens with a condition ("If a run ... already finished, ... no new run. Else workflow_run
+    ... git_ref=<the cc/ branch you pushed> ..."): the call is the one after "Else", and a <placeholder> is one value."""
+    m = re.match(r"If\b.*?\bElse\s+(?=\w)", cli)
+    if m:
+        cli = cli[m.end():]
     cli = cli.split(", then ", 1)[0]
     head = cli.split()[0]
     if head not in stub.TOOLS:
         return None
+    first = re.split(r",\s*then\b", cli, maxsplit=1)[0]
     args = {}
-    for k, v in re.findall(r'(\w+)=(\{[^}]*\}|"[^"]*"|\S+)', cli[len(head):]):
+    for k, v in re.findall(r'(\w+)=(\{[^}]*\}|"[^"]*"|<[^>]*>|[^\s,]+)', first[len(head):]):
         args[k] = json.loads(v) if v[:1] in '{"' else v
     return head, args
 
@@ -193,6 +226,11 @@ def test_run_steps_start_with_a_short_wait_then_poll_the_run():
         if follow is None:  # a short run (Check my setup) ends inside its wait
             continue
         assert follow[0] == "run_get", sid
+        if "ref" not in follow[1]:
+            # v0.2.34 (app 37746e2): the draft run is followed by the ref workflow_run returned, not @latest,
+            # which can be another branch's run of the same workflow.
+            assert sid == "draft-run" and "run_get with the run ref it returned" in STEPS[sid]["cli"], sid
+            continue
         wf = args["ref"].split("/", 1)[1]
         assert follow[1]["ref"] == f"run:onboarding/{wf}@latest", sid
         stub.parse_ref(follow[1]["ref"], ("run", "workflow"))
@@ -260,5 +298,10 @@ def test_draft_step_names_a_cc_branch_and_draft_run_runs_my_case_at_it():
     assert "workflows/my_case.yaml" in STEPS["draft"]["say"] and "id my_case" in STEPS["draft"]["say"]
     branch = re.search(r"git switch -c (\S+)", STEPS["draft"]["cli"]).group(1)
     assert STEPS["draft-run"]["done_when"] == {"draft_run": "my_case"}
-    tool, args = _tool_call(STEPS["draft-run"]["cli"])
-    assert (tool, args["ref"], args["git_ref"]) == ("workflow_run", "workflow:onboarding/my_case", branch)
+    cli = STEPS["draft-run"]["cli"]
+    tool, args = _tool_call(cli)
+    assert (tool, args["ref"]) == ("workflow_run", "workflow:onboarding/my_case")
+    # Since v0.2.34 the line names no branch: git_ref is the cc/ branch the reader pushed (the live gate pushes
+    # cc/my-first-workflow-<tag>, not the guide's example name), and a finished draft run ticks the step without a new run.
+    assert branch.startswith("cc/") and re.fullmatch(r"<[^>]*\bcc/[^>]*>", args["git_ref"]), args["git_ref"]
+    assert re.match(r"If a run of my_case at a cc/ branch already finished, the step is done: tick it, no new run\.", cli)

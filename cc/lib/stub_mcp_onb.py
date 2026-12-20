@@ -28,7 +28,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 APP = os.environ.get("STUB_APP", "onboarding")
 APP_DIR = os.environ.get("STUB_APP_DIR", "")
@@ -218,6 +218,21 @@ def parse_ref(ref: str, kinds) -> dict:
     return {"kind": kind, "app": app, "id": rest or "", "at": at or "", "version": ver or ""}
 
 
+def app_version() -> str:
+    """The installed copy's `version:` in .xpcloud.yaml (what lum.id calls its published version)."""
+    m = re.search(r'^version:\s*"?([0-9][0-9A-Za-z.+-]*)"?\s*$', read_app_file(".xpcloud.yaml") or "", re.M)
+    return m.group(1) if m else "0.0.0"
+
+
+def module_ids() -> list:
+    """The graders the app offers: `modules:` in .xpcloud.yaml, in file order."""
+    txt = read_app_file(".xpcloud.yaml") or ""
+    spec = _yaml(txt)
+    if spec is None:   # no PyYAML: the ids listed under `modules:`
+        return re.findall(r"^- id:\s*(\S+)", txt.split("\nmodules:", 1)[-1].split("\n\n#", 1)[0], re.M)
+    return [str(m["id"]) for m in spec.get("modules") or [] if isinstance(m, dict) and m.get("id")]
+
+
 def workflow_ids() -> set:
     d = os.path.join(APP_DIR, "workflows")
     return {f[:-5] for f in os.listdir(d) if f.endswith(".yaml")} if os.path.isdir(d) else set()
@@ -237,9 +252,24 @@ SAID = {  # one plain line per stage, what a finished run of each example says
 }
 
 
-def new_run(st: dict, wf: str, git_ref: str, args: dict, spec_text: str | None = None, sha: str = "") -> dict:
+def _run_ts(st: dict) -> str:
+    """The run's id: stamped now (UTC), one second after the newest run if that would collide or go back in time.
+    (A fixed ts read as 'yesterday' next to a run that had just finished, and a real claude refused to tick.)"""
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    newest = max((r["ts"] for r in st["runs"]), default="")
+    if newest:
+        last = datetime.strptime(newest, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        if now <= last:
+            now = last + timedelta(seconds=1)
+    return now.strftime("%Y%m%dT%H%M%SZ")
+
+
+def new_run(st: dict, wf: str, git_ref: str, args: dict, spec_text: str | None = None, sha: str = "",
+            wait_sec: int | None = None) -> dict:
     st["seq"] = st.get("seq", 0) + 1
-    ts = f"20261219T12{st['seq']:02d}00Z"
+    ts = _run_ts(st)
+    # A run that came back inside the wait took less than the wait: 40 s, or half of a shorter wait.
+    duration = min(40, max(1, int(wait_sec) // 2)) if wait_sec else 40
     stages = []
     for s in stages_of(wf, spec_text):
         row = {"loop": s["id"], "status": "done"}
@@ -250,7 +280,7 @@ def new_run(st: dict, wf: str, git_ref: str, args: dict, spec_text: str | None =
         stages.append(row)
     run = {"ref": f"run:{APP}/{wf}@{ts}", "workflow": wf, "ts": ts, "state": "succeeded", "git_ref": git_ref or "main",
            "sha": sha or ("b" * 40 if git_ref else "a" * 40), "args": args or {}, "stages": stages,
-           "metrics": {"score": 72} if stages else {"checks_passed": 4}, "cost_usd": 0.02, "duration_s": 171}
+           "metrics": {"score": 72} if stages else {"checks_passed": 4}, "cost_usd": 0.02, "duration_s": duration}
     st["runs"].append(run)
     return run
 
@@ -393,7 +423,7 @@ def call(st: dict, name: str, a: dict):
             raise ToolError(f"not found — no workflow {r['id']} in {APP}")
         if a.get("dry_run"):
             return f"dry run ok ({git_ref or 'main'})"
-        run = new_run(st, wf, git_ref, a.get("args") or {}, spec_text, sha)
+        run = new_run(st, wf, git_ref, a.get("args") or {}, spec_text, sha, a.get("wait_sec"))
         if not a.get("wait_sec"):
             run["state"] = "queued"
         return run_view(run, "summary")
@@ -440,8 +470,8 @@ def call(st: dict, name: str, a: dict):
         return f"ok: {a['action']}"
     if name == "measure_instruments":
         return table(["service", "offered by", "line"],
-                     [["grade_case", APP, "0 waiting"], ["grade_polar", APP, "0 waiting"], ["grade_chem", APP, "0 waiting"],
-                      ["quant-research.backtest", "quant-research", "1 waiting"]])
+                     [[m, APP, "0 waiting"] for m in module_ids()]
+                     + [["quant-research.backtest", "quant-research", "1 waiting"]])
     if name == "app_get":
         r = parse_ref(a["ref"], ("app",))
         if a.get("view") == "git":
@@ -449,8 +479,8 @@ def call(st: dict, name: str, a: dict):
             head = (git_at(url, "rev-parse", "refs/heads/main") or "a" * 40).strip()
             return json.dumps({"ref": f"app:{r['app']}", "app": r["app"], "owner": url.split("/")[-2],
                                "is_owner": owner, "clone_url": url, "default_branch": "main", "head_sha": head,
-                               "published_version": "0.2.0", "next": f"git clone {url} && cd {r['app']}"}, indent=1)
-        return json.dumps({"app": r["app"], "installed": True, "version": "0.2.0", "workflows": sorted(workflow_ids())}, indent=1)
+                               "published_version": app_version(), "next": f"git clone {url} && cd {r['app']}"}, indent=1)
+        return json.dumps({"app": r["app"], "installed": True, "version": app_version(), "workflows": sorted(workflow_ids())}, indent=1)
     if name == "app_fork":
         return json.dumps(app_fork(st, a["ref"], a.get("name", "")), indent=1)
     if name == "agent_get":

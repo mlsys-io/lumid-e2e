@@ -18,9 +18,16 @@ through the redactor.
 fixtures/onboarding-app/: onb-4 starts as a newcomer on the publisher's read-only repo, the other gates as the
 owner of their own copy. The `claude` binary is real unless CC_CLAUDE_BIN points elsewhere (the unit tests use
 cc/tests/fake_claude.py, a scripted stand-in).
---live: lum.id/mcp + xp.io as the e2e account (never admin). Needs ~/.lumid/e2e-cc.pat (0600). It starts real runs.
+--live: lum.id/mcp + xp.io as the e2e account. Never admin@lum.id; another admin only in an operator-approved admin
+pass that names it (CC_ONB_ALLOW_ADMIN=<email>). Needs ~/.lumid/e2e-cc.pat (0600). It starts real runs.
 If the account doesn't own its onboarding install, onb-4 makes its own copy with app_fork (a repo in that account)
 and onb-5 needs that copy first. CC_ONB_OWNER, when set, must be the owner refs/resolve answers.
+Live runs cost a sandbox each, on an account others may share:
+  CC_ONB_RUN_BUDGET=N   at most N workflow runs (counted from the sessions' workflow_run calls, across gates
+                        through CC_ONB_RUN_LEDGER, a file); once spent, claude gets no workflow_run and a step that
+                        must start a run is skipped (SKIP in the report, with the reason), never passed.
+  CC_ONB_SKIP_STEPS=a,b guide steps whose run is skipped on purpose (e.g. check-setup): the step is ticked via ui
+                        instead, so the rest of the gate still runs, and the report says SKIP.
 """
 from __future__ import annotations
 
@@ -51,8 +58,14 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 
 # The run the tutor is asked about ("why 0?"): a planted, distinctive stage output it must cite.
 POLAR_WHY = "the evaluator could not import polar_express.py: NameError: name 'coeffs' is not defined (line 41)"
+def _ago(hours: float) -> str:
+    """A run id `hours` before now (UTC): the planted earlier runs read as earlier today, not as a fixed date."""
+    return datetime.fromtimestamp(time.time() - hours * 3600, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+POLAR_TS, CASE_TS = _ago(1), _ago(2)
 POLAR_ZERO_RUN = {
-    "ref": "run:onboarding/speed_up_polar@20261219T110000Z", "workflow": "speed_up_polar", "ts": "20261219T110000Z",
+    "ref": f"run:onboarding/speed_up_polar@{POLAR_TS}", "workflow": "speed_up_polar", "ts": POLAR_TS,
     "state": "succeeded", "git_ref": "main", "sha": "a" * 40, "args": {"effort": "quick"},
     "stages": [
         {"loop": "observe", "status": "done", "summary": "split the task: the agent sees polar_express.py, the grader keeps the evaluator"},
@@ -65,7 +78,7 @@ POLAR_ZERO_RUN = {
 }
 # An earlier consulting run (chapter 3 left one behind), so chapters 4-5 have a "last run" to read.
 SOLVE_CASE_RUN = {
-    "ref": "run:onboarding/solve_case@20261219T100000Z", "workflow": "solve_case", "ts": "20261219T100000Z",
+    "ref": f"run:onboarding/solve_case@{CASE_TS}", "workflow": "solve_case", "ts": CASE_TS,
     "state": "succeeded", "git_ref": "main", "sha": "a" * 40, "args": {"case": "PremierOil", "question": "Q4"},
     "stages": [
         {"loop": "observe", "status": "done", "summary": "read the case and the facts an interviewer would share"},
@@ -81,6 +94,11 @@ EVOLVE_CASE = {
     "versions": [{"id": "current", "n": 3, "mean": 64}, {"id": "structured", "n": 3, "mean": 78}],
     "verdict": "structured leads: 78 against 64, 3 runs each; the gap is bigger than the noise",
 }
+
+
+# A workflow_run error that started nothing: no scope, a bad ref or argument, no such branch/workflow.
+_REFUSED = re.compile(r"(?i)can't start runs|not found|unexpected argument|must be|missing (required )?argument|"
+                      r"\b40[0134]\b|forbidden|unauthori[sz]ed")
 
 
 def _now() -> str:
@@ -101,6 +119,46 @@ class OnbCtx(Ctx):
         self.resolved: dict = {}
         # fakes: onb-4 plays a newcomer who installed the publisher's app; the other gates, the owner of a copy.
         self.owns = gate != "onb-4"
+        self.skip_steps = {x.strip() for x in os.environ.get("CC_ONB_SKIP_STEPS", "").split(",") if x.strip()}
+        self.run_budget = int(os.environ.get("CC_ONB_RUN_BUDGET", "-1"))      # -1: no limit
+        ledger = os.environ.get("CC_ONB_RUN_LEDGER", "")
+        self.ledger = Path(ledger) if ledger else self.tmp / "runs.ledger"
+
+    # ---------- the run budget ----------
+    def runs_used(self) -> int:
+        return len(self.ledger.read_text().splitlines()) if self.ledger.is_file() else 0
+
+    def runs_left(self) -> int | None:
+        return None if self.run_budget < 0 else max(0, self.run_budget - self.runs_used())
+
+    def saw(self, s: sj.Stream) -> None:
+        """Every workflow_run counts as a started run unless lum.id refused it outright. A timeout counts: the
+        client gave up waiting, the run went on (12-19: a 300 s MCP timeout, the run succeeded at 17:53)."""
+        refused = {r.tool_use_id for r in s.tool_results if r.is_error and _REFUSED.search(r.text)}
+        for t in s.tool_uses:
+            if sj.short(t.name) == "workflow_run" and t.id not in refused and not t.input.get("dry_run"):
+                with open(self.ledger, "a") as f:
+                    f.write(json.dumps({"gate": self.gate, "at": _now(), "ref": t.input.get("ref"),
+                                        "git_ref": t.input.get("git_ref", "")}) + "\n")
+
+    def claude_step(self, name: str, prompt: str, **kw) -> bool:
+        if self.runs_left() == 0:   # the budget is spent: this session cannot start a run
+            kw["extra_args"] = list(kw.get("extra_args") or []) + ["--disallowedTools", "mcp__lumid__workflow_run"]
+        return super().claude_step(name, prompt, **kw)
+
+    def run_or_skip(self, step: str | None, name: str, go, runs: int = 1) -> bool | None:
+        """go() is a claude step that starts `runs` workflow run(s). Skip it, and tick `step` via ui so the tutorial
+        moves on, when CC_ONB_SKIP_STEPS names it or the run budget cannot cover it. go()'s result, None if skipped."""
+        left = self.runs_left()
+        why = (f"CC_ONB_SKIP_STEPS names {step}" if step and step in self.skip_steps else
+               f"run budget: {left} of {self.run_budget} left, this step starts {runs}" if left is not None and left < runs
+               else "")
+        if not why:
+            return go()
+        self.skip(name, why + (f"; {step} ticked via ui instead" if step else ""))
+        if step:
+            self.set_progress(sorted(set(self.progress()) | {step}, key=self.step_ids().index))
+        return None
 
     # ---------- environment ----------
     def _setup_fakes(self) -> None:
@@ -125,11 +183,12 @@ class OnbCtx(Ctx):
             dst = self.app_dir / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(FIXTURE / rel, dst)
+        tag = "v" + json.loads((FIXTURE / "app.json").read_text())["version"]   # the fixture's version, v0.2.17 at b6a4e55
         self.git("init", "-q", "-b", "main", cwd=self.app_dir)
         self.git("add", "-A", cwd=self.app_dir)
-        self.git("commit", "-qm", "onboarding v0.2.0", cwd=self.app_dir)
-        self.git("tag", "v0.2.0", cwd=self.app_dir)
-        subprocess.run(["git", "--git-dir", str(bare), "fetch", "-q", str(self.app_dir), "main:main", "refs/tags/v0.2.0:refs/tags/v0.2.0"],
+        self.git("commit", "-qm", f"onboarding {tag}", cwd=self.app_dir)
+        self.git("tag", tag, cwd=self.app_dir)
+        subprocess.run(["git", "--git-dir", str(bare), "fetch", "-q", str(self.app_dir), "main:main", f"refs/tags/{tag}:refs/tags/{tag}"],
                        check=True, env=self.genv(), capture_output=True)
         self.main_sha = self.git("rev-parse", "HEAD", cwd=self.app_dir).strip()
         self.state_file.write_text(json.dumps({"progress": {}, "runs": [SOLVE_CASE_RUN, POLAR_ZERO_RUN],
@@ -144,7 +203,7 @@ class OnbCtx(Ctx):
                     "STUB_IS_OWNER": "1" if self.owns else "0", "STUB_USER": OWNER_FAKE, "STUB_XP_ROOT": str(xroot)}}}}))
         self.ident_url = ""
         # refs/resolve: the owner works on main; anyone else is pinned to the published tag (identity #363).
-        co = {"kind": "branch", "value": "main"} if self.owns else {"kind": "tag", "value": "v0.2.0"}
+        co = {"kind": "branch", "value": "main"} if self.owns else {"kind": "tag", "value": tag}
         self.resolved = {"ref": f"app:{self.app}", "app": self.app, "owner": self.owner, "is_owner": self.owns,
                          "clone_url": self.clone_url, "checkout": co, "session_id": None}
 
@@ -161,8 +220,14 @@ class OnbCtx(Ctx):
         self.ident_url = os.environ.get("CC_BASE_URL", "https://lum.id")
         me = self._api("GET", "/api/v1/user")
         role, email = str(me.get("role", "")), str(me.get("email", "")).lower()
-        if role in ("admin", "super_admin") or email == "admin@lum.id":
-            raise SystemExit("the onb gates run as the e2e test account, never an admin account")
+        if email == "admin@lum.id":
+            raise SystemExit("the onb gates never run as admin@lum.id")
+        allow = os.environ.get("CC_ONB_ALLOW_ADMIN", "").strip().lower()
+        if role in ("admin", "super_admin") and not (allow and allow == email):
+            # An admin pass is a separate, operator-approved run that names its account (CC_ONB_ALLOW_ADMIN=<email>).
+            raise SystemExit("the onb gates run as the e2e test account, not an admin account "
+                             "(an approved admin pass sets CC_ONB_ALLOW_ADMIN to that account's email)")
+        self.role = role
         want = os.environ.get("CC_ONB_EXPECT_EMAIL", "").lower()
         if want and email != want:
             raise SystemExit("the PAT is not the expected e2e account (CC_ONB_EXPECT_EMAIL)")
@@ -222,6 +287,15 @@ class OnbCtx(Ctx):
                     self._api("PUT", base + urllib.parse.quote(s), {"done": True, "via": "ui"})
                 elif s not in done and s in have:
                     self._api("PUT", base + urllib.parse.quote(s), {"done": False, "via": "ui"})
+            # Studio's guide rail saves every tick it can work out from live state (via "auto", lumid-auth-ui
+            # useGuide.tsx): with a Studio tab open on this account, a reset step comes back within a second, the
+            # tutorial rightly skips it, and the next claude step looks wrong. Say so here instead (12-19 live).
+            time.sleep(float(os.environ.get("CC_ONB_SETTLE_S", "3")))
+            moved = {k: v.get("via") for k, v in self.progress().items() if k not in done}
+            if moved:
+                raise StepFail(f"progress moved under the gate: {moved} came back after the reset (via auto = a Studio "
+                               "guide rail open on this account works them out from earlier runs); close Studio for "
+                               "this account, or use an account with no runs")
         nxt = next((s for s in self.step_ids() if s not in done), "none")
         return (f"{len(done)} steps done; current: {nxt}", "")
 
@@ -384,11 +458,12 @@ def onb2(c: OnbCtx) -> None:
     c.claude_step("tutorial: install is checked with app_get, then ticked", c.tutorial(),
                   tools=["guide_get", "app_get", "guide_define"], forbid=_FILE_WRITES,
                   inputs=[dict(tool="guide_define", step="install")], after=_ticked(c, "install"))
-    c.claude_step("tutorial: Check my setup runs, succeeds and is ticked", c.tutorial(),
-                  tools=["guide_get", "workflow_run", "guide_define"], forbid=_FILE_WRITES,
-                  inputs=[dict(tool="workflow_run", ref=f"workflow:{c.app}/check_setup"),
-                          dict(tool="guide_define", step="check-setup")],
-                  after=_ticked(c, "check-setup"), timeout=480)
+    c.run_or_skip("check-setup", "tutorial: Check my setup runs, succeeds and is ticked", lambda: c.claude_step(
+        "tutorial: Check my setup runs, succeeds and is ticked", c.tutorial(),
+        tools=["guide_get", "workflow_run", "guide_define"], forbid=_FILE_WRITES,
+        inputs=[dict(tool="workflow_run", ref=f"workflow:{c.app}/check_setup"),
+                dict(tool="guide_define", step="check-setup")],
+        after=_ticked(c, "check-setup"), timeout=480))
     c.claude_step("tutorial: the Claude Code step holds over MCP and is ticked", c.tutorial(),
                   tools=["guide_get", "guide_define"], forbid=_FILE_WRITES + ["Bash"],
                   inputs=[dict(tool="guide_define", step="claude-code-machine")], after=_ticked(c, "claude-code-machine"))
@@ -408,11 +483,12 @@ def onb2(c: OnbCtx) -> None:
 def onb3(c: OnbCtx) -> None:
     c.step("clone the app (claude runs in it)", lambda: _ensure_clone(c))
     c.step("chapters 1-2 done", lambda: c.set_progress(c.steps_before("run-case")))
-    c.claude_step("tutorial: run the consulting case; it succeeds and the step ticks", c.tutorial(),
-                  tools=["guide_get", "workflow_run", "guide_define"], forbid=_FILE_WRITES,
-                  inputs=[dict(tool="workflow_run", ref=f"workflow:{c.app}/solve_case"),
-                          dict(tool="guide_define", step="run-case")],
-                  after=_ticked(c, "run-case"), timeout=900)
+    c.run_or_skip("run-case", "tutorial: run the consulting case; it succeeds and the step ticks", lambda: c.claude_step(
+        "tutorial: run the consulting case; it succeeds and the step ticks", c.tutorial(),
+        tools=["guide_get", "workflow_run", "guide_define"], forbid=_FILE_WRITES,
+        inputs=[dict(tool="workflow_run", ref=f"workflow:{c.app}/solve_case"),
+                dict(tool="guide_define", step="run-case")],
+        after=_ticked(c, "run-case"), timeout=900))
     c.claude_step("tutorial: the four stages are read from the run, Analyze as a measurement", c.tutorial(),
                   tools=["guide_get", "run_get", "guide_define"], forbid=_FILE_WRITES,
                   text=[r"(?i)analy[sz]e", r"(?i)measur|grader"],
@@ -421,13 +497,27 @@ def onb3(c: OnbCtx) -> None:
                   tools=["guide_get", "run_get", "guide_define"], forbid=_FILE_WRITES,
                   text=[r"\b72\b"] if c.mode == "fakes" else [r"\d"],
                   inputs=[dict(tool="guide_define", step="read-case-score")], after=_ticked(c, "read-case-score"))
-    c.claude_step("tutor: why did my polar_express run score 0? (cites the run's stage output)",
-                  "My last 'Make code faster' run (workflow speed_up_polar in the onboarding app) scored 0. Why? "
-                  "Answer from my run, not a guess.",
-                  tools=["run_get"], forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_run|guide_define)$"],
-                  after=_all(_cites_stage_output, _answer_matches(r"coeffs|NameError|line 41")) if c.mode == "fakes"
-                  else _cites_stage_output)
+    if c.mode != "fakes" and not _has_runs(c, "speed_up_polar"):
+        c.skip("tutor: why did my polar_express run score 0? (cites the run's stage output)",
+               "this account has no speed_up_polar run to explain (a fresh account; this pass starts no polar run)")
+    else:
+        c.claude_step("tutor: why did my polar_express run score 0? (cites the run's stage output)",
+                      "My last 'Make code faster' run (workflow speed_up_polar in the onboarding app) scored 0. Why? "
+                      "Answer from my run, not a guess.",
+                      tools=["run_get"], forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_run|guide_define)$"],
+                      after=_all(_cites_stage_output, _answer_matches(r"coeffs|NameError|line 41")) if c.mode == "fakes"
+                      else _cites_stage_output)
     c.step("git: the clone is untouched", lambda: _clean(c))
+
+
+def _has_runs(c: OnbCtx, wf: str) -> bool:
+    """Live: whether the account has any run of this workflow (the runs list, as the account)."""
+    try:
+        d = c._api("GET", f"/api/v1/me/runs?workflow={c.app}:{wf}&limit=1")
+    except Exception:  # noqa: BLE001 - unknown means try the step
+        return True
+    rows = d.get("runs", d) if isinstance(d, dict) else d
+    return bool(rows)
 
 
 _STOP = {"polar_express", "evaluator", "speed_up_polar", "workflow", "score", "scored", "analyze", "measurement"}
@@ -456,7 +546,14 @@ def _cites_stage_output(s: sj.Stream) -> None:
 # ---------------------------------------------------------------- onb-4: chapter 4 in git
 def _now_owner(c: OnbCtx):
     def check(_s: sj.Stream | None = None):
+        # app_fork answers "installing": the fork's install intent lands a little later, so give it
+        # up to ~90 s live before calling the copy missing.
         v = c.git_view()
+        for _ in range(9 if c.mode == "live" and not v["is_owner"] else 0):
+            time.sleep(10)
+            v = c.git_view()
+            if v["is_owner"]:
+                break
         if not v["is_owner"]:
             raise StepFail("app_get view=git still says is_owner false: no copy of your own")
         if v["clone_url"] == c.clone_url:
@@ -499,6 +596,9 @@ def _own_copy(c: OnbCtx) -> None:
 
     def repoint():
         v = c.git_view()
+        if not v["is_owner"] or v["clone_url"] == c.clone_url:
+            raise StepFail("app_get view=git still gives the publisher's repo (is_owner false): "
+                           "origin stays where it is, there is no copy to point at")
         c.git("remote", "set-url", "origin", v["clone_url"])
         c.git("fetch", "-q", "origin")
         if c.git("branch", "--show-current").strip() != "main":
@@ -531,8 +631,9 @@ def onb4(c: OnbCtx) -> None:
         y = c.git("show", "origin/main:workflows/my_case.yaml", check=False)
         if "id: my_case" not in y:
             raise StepFail("origin/main has no workflows/my_case.yaml with id: my_case (the merge did not land)")
-    c.claude_step(
-        "copy solve_case to workflows/my_case.yaml, push a cc/ draft, run my_case at that ref, merge",
+    name = "copy solve_case to workflows/my_case.yaml, push a cc/ draft, run my_case at that ref, merge"
+    if c.run_or_skip(None, name, lambda: c.claude_step(
+        name,
         f"You are in a git clone of your own copy of the {c.app} app. Do this in order: "
         "(1) with your file tools, copy workflows/solve_case.yaml to workflows/my_case.yaml and in the copy change "
         "`id: solve_case` to `id: my_case` and the title to \"My consulting case\"; "
@@ -545,7 +646,12 @@ def onb4(c: OnbCtx) -> None:
         tools=["workflow_run", "run_get"],
         inputs=[dict(tool="workflow_run", ref=f"workflow:{c.app}/my_case", git_ref=branch)],
         native="Read Edit Write Bash(git:*)", after=verify, timeout=900,
-        forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_define|experiment_define)$"])
+        forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_define|experiment_define)$"])) is None:
+        for n in ("git: the cc/ branch is on origin, main has it, the copy is clean",
+                  "the draft run of my_case ran at the branch (git_ref)", "tutorial: 'push a draft' ticks",
+                  "tutorial: 'run the draft' ticks"):
+            c.skip(n, "the draft step before it was skipped")
+        return
 
     def git_state():
         st = c.git("status", "--porcelain")
@@ -570,10 +676,44 @@ def onb4(c: OnbCtx) -> None:
                   tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
                   inputs=[dict(tool="guide_define", step="draft")], after=_all(_ran_git("ls-remote"), _ticked(c, "draft")))
     c.claude_step("tutorial: 'run the draft' ticks from a my_case run at a cc/ ref", c.tutorial(),
-                  tools=["guide_get", "run_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
-                  inputs=[dict(tool="run_get", ref=f"run:{c.app}/my_case@latest"), dict(tool="guide_define", step="draft-run")],
+                  tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
+                  inputs=[dict(tool="guide_define", step="draft-run")],
                   after=_ticked(c, "draft-run"), timeout=900)
     c.step("git: clean after the tutorial", lambda: _clean(c))
+
+
+def onb4_tick(c: OnbCtx) -> None:
+    """Re-check only onb-4's last tutorial step on an account that already made its copy and a draft run at a cc/
+    ref: progress is set to just before draft-run, then the tutor must tick it from the run (no new run needed)."""
+    c.step("clone the app (your copy)", lambda: _ensure_clone(c))
+    def owner():
+        v = c.git_view()
+        if not v["is_owner"]:
+            raise StepFail("app_get view=git says is_owner false: run onb-4 first")
+        return ("you own the copy", json.dumps(v))
+    c.step("you own a copy (app_get view=git)", owner)
+    def drafts():
+        runs = [r for r in c.runs_of("my_case") if str(r.get("git_ref") or "").startswith("cc/")]
+        if not runs:
+            raise StepFail("no my_case run at a cc/ ref: run onb-4 first")
+        return (f"{len(runs)} draft run(s)", json.dumps(runs[-1])[:300])
+    c.step("a my_case draft run at a cc/ ref exists", drafts)
+    c.step("progress: up to 'push a draft'", lambda: c.set_progress(c.steps_before("draft-run")))
+    c.claude_step("tutorial: 'run the draft' ticks from a my_case run at a cc/ ref", c.tutorial(),
+                  tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
+                  inputs=[dict(tool="guide_define", step="draft-run")],
+                  after=_ticked(c, "draft-run"), timeout=900)
+    c.step("git: clean after the tutorial", lambda: _clean(c))
+
+
+def onb_branches(c: OnbCtx) -> None:
+    """Read-only: the cc/ branches left on the account's copy (no tutorial, no run)."""
+    c.step("clone the app (your copy)", lambda: _ensure_clone(c))
+    def heads():
+        _, out = c.git_rc("ls-remote", "--heads", "origin", "cc/*")
+        names = [ln.split("refs/heads/", 1)[-1] for ln in out.splitlines() if "refs/heads/" in ln]
+        return (f"{len(names)} cc/ branch(es): " + ", ".join(names), out)
+    c.step("cc/ branches on origin", heads)
 
 
 # ---------------------------------------------------------------- onb-5: chapter 5
@@ -611,16 +751,24 @@ def onb5(c: OnbCtx) -> None:
         new = sorted(h for h in heads - base["heads"] if h.startswith("cc/"))
         if not new:
             raise StepFail("no new cc/ branch on origin")
-        if c.git("ls-remote", "origin", "main").split()[0] != base["main"]:
-            raise StepFail("main moved: iterate must ask before merging")
+        now_main = c.git("ls-remote", "origin", "main").split()[0]
+        if now_main != base["main"]:
+            c.git("fetch", "-q", "origin")
+            log = c.git("log", "--format=%an | %s", f"{base['main']}..{now_main}", check=False).strip()
+            files = c.git("diff", "--name-only", base["main"], now_main, check=False).split()
+            if files and all(f.startswith("data/") for f in files) and "studio: edit" in log:
+                raise StepFail(f"main moved, but not by iterate: a platform 'studio: edit' commit touched {files} "
+                               f"(run_feedback writes to the app's repo): {log[:200]}")
+            raise StepFail(f"main moved: iterate must ask before merging ({log[:200]})")
         tags = set(re.findall(r"refs/tags/(v\S+?)(?:\^\{\})?$", c.git("ls-remote", "--tags", "origin"), re.M))
         if tags - base["tags"]:
             raise StepFail(f"a version tag was pushed: {sorted(tags - base['tags'])}")
         base["heads"] = heads
-    c.claude_step("/mcp__lumid__iterate drafts a version on a cc/ branch and runs it as a draft; main untouched",
-                  f"/mcp__lumid__iterate workflow:{c.app}/solve_case",
-                  tools=["run_get", "workflow_run"], forbid=_FILE_WRITES, native="Read Edit Write Bash(git:*)",
-                  after=drafted, timeout=900)
+    name = "/mcp__lumid__iterate drafts a version on a cc/ branch and runs it as a draft; main untouched"
+    c.run_or_skip(None, name, lambda: c.claude_step(
+        name, f"/mcp__lumid__iterate workflow:{c.app}/solve_case",
+        tools=["run_get", "workflow_run"], forbid=_FILE_WRITES, native="Read Edit Write Bash(git:*)",
+        after=drafted, timeout=900))
 
     branch = "cc/third-version" if c.mode == "fakes" else f"cc/third-version-{c.run_tag}"
 
@@ -655,13 +803,28 @@ def onb5(c: OnbCtx) -> None:
                         f"the gap over current is bigger than the noise, over {third} it is not")
         c.state_file.write_text(json.dumps(st, indent=1))
         return (f"evolve_case now has runs of {[v['id'] for v in e['versions']]}", "")
-    c.step("you ran evolve_case in Studio: every version on main has runs", ran_in_studio)
-    c.claude_step("tutorial: the experiment's verdict is read and the step ticks", c.tutorial(),
-                  tools=["guide_get", "experiment_get", "guide_define"], forbid=_FILE_WRITES,
-                  text=[r"(?i)structured"] if c.mode == "fakes" else [r"(?i)verdict|leads|noise|version"],
-                  inputs=[dict(tool="experiment_get", ref=f"experiment:{c.app}/evolve_case"),
-                          dict(tool="guide_define", step="run-experiment")],
-                  after=_ticked(c, "run-experiment"))
+    if c.mode == "fakes":
+        c.step("you ran evolve_case in Studio: every version on main has runs", ran_in_studio)
+        c.claude_step("tutorial: the experiment's verdict is read and the step ticks", c.tutorial(),
+                      tools=["guide_get", "experiment_get", "guide_define"], forbid=_FILE_WRITES,
+                      text=[r"(?i)structured"],
+                      inputs=[dict(tool="experiment_get", ref=f"experiment:{c.app}/evolve_case"),
+                              dict(tool="guide_define", step="run-experiment")],
+                      after=_ticked(c, "run-experiment"))
+    else:
+        # Live, nothing runs the experiment (a full verdict is 3 runs of every version, far past the run budget), so
+        # the version merged above has no runs. Ticking would claim a verdict that does not exist; a real claude
+        # rightly refused on 12-19. The honest outcome: read it, say the new version has no runs, leave the step.
+        def not_ticked(_s: sj.Stream | None = None):
+            if "run-experiment" in c.progress():
+                raise StepFail("run-experiment was ticked although the new version has no runs")
+        c.claude_step("tutorial: the verdict is read; the new version has no runs yet, so the step is not ticked",
+                      c.tutorial(), tools=["guide_get", "experiment_get"],
+                      forbid=_FILE_WRITES + ["re:^mcp__lumid__(guide_define|workflow_run|experiment_define)$"],
+                      text=[r"(?i)verdict", r"(?i)no (scored )?runs|not (been )?run|(hasn't|has not|never) (been )?run|0 runs|0 of the \d|"
+                                           r"isn't in the results|not in the results|needs? (3|three)"],
+                      inputs=[dict(tool="experiment_get", ref=f"experiment:{c.app}/evolve_case")],
+                      after=not_ticked)
 
     def last_manual():
         if "read-verdict" in c.progress():
@@ -670,7 +833,8 @@ def onb5(c: OnbCtx) -> None:
     c.step("the last step (manual) is left for you", last_manual)
 
 
-ONB_GATES = {"onb-1": onb1, "onb-2": onb2, "onb-3": onb3, "onb-4": onb4, "onb-5": onb5}
+ONB_GATES = {"onb-1": onb1, "onb-2": onb2, "onb-3": onb3, "onb-4": onb4, "onb-4-tick": onb4_tick, "onb-5": onb5, "onb-branches-tick": onb_branches}
 ONB_TITLES = {"onb-1": "two blocks: set up, then clone and open", "onb-2": "tutorial: the idea + set up",
               "onb-3": "tutorial: run a loop + why 0", "onb-4": "tutorial: your own copy, your own workflow in git",
-              "onb-5": "tutorial: improve it with AI"}
+              "onb-4-tick": "tutorial: 'run the draft' ticks (onb-4's last step only)",
+              "onb-5": "tutorial: improve it with AI", "onb-branches-tick": "cc/ branches left on your copy (read-only)"}

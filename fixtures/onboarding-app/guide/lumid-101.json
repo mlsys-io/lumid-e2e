@@ -1,6 +1,6 @@
 {
  "id": "lumid-101",
- "title": "Your first AI scientist",
+ "title": "Learn Lumid: your first AI research",
  "about": "Learn Lumid in about an hour. Run four research loops, then build and improve your own.",
  "chapters": [
   {
@@ -122,25 +122,6 @@
      "cli": "run_get ref=workflow:onboarding/solve_case"
     },
     {
-     "id": "run-polar",
-     "say": "Run Make code faster. An agent edits real code in a sandbox and scores each version as it goes.",
-     "show": {
-      "target": "workflow.run",
-      "workflow": "speed_up_polar"
-     },
-     "do": {
-      "run": "speed_up_polar",
-      "inputs": {
-       "effort": "quick"
-      }
-     },
-     "done_when": {
-      "run_succeeded": "speed_up_polar"
-     },
-     "then": "A score of 0 is a real result here. The why says what went wrong.",
-     "cli": "workflow_run ref=workflow:onboarding/speed_up_polar args={\"effort\":\"quick\"} wait_sec=240, then run_get ref=run:onboarding/speed_up_polar@latest every few minutes until it ends"
-    },
-    {
      "id": "run-tweets",
      "say": "Run Turn tweets into a trading signal. It reads live data, scores tweets on a GPU, and another app backtests the trade.",
      "show": {
@@ -167,6 +148,25 @@
      },
      "then": "You should now see grade_case and the backtester.",
      "cli": "measure_instruments"
+    },
+    {
+     "id": "run-polar",
+     "say": "Run Make code faster. An agent edits real code in a sandbox and scores each version as it goes.",
+     "show": {
+      "target": "workflow.run",
+      "workflow": "speed_up_polar"
+     },
+     "do": {
+      "run": "speed_up_polar",
+      "inputs": {
+       "effort": "quick"
+      }
+     },
+     "done_when": {
+      "run_succeeded": "speed_up_polar"
+     },
+     "then": "A score of 0 is a real result here. The why says what went wrong.",
+     "cli": "workflow_run ref=workflow:onboarding/speed_up_polar args={\"effort\":\"quick\"} wait_sec=240, then run_get ref=run:onboarding/speed_up_polar@latest every few minutes until it ends"
     },
     {
      "id": "run-chem",
@@ -233,7 +233,7 @@
       "draft_run": "my_case"
      },
      "then": "You should now see the run marked with its branch.",
-     "cli": "workflow_run ref=workflow:onboarding/my_case git_ref=cc/my-first-workflow wait_sec=240, then run_get ref=run:onboarding/my_case@latest every few minutes until it ends"
+     "cli": "If a run of my_case at a cc/ branch already finished, the step is done: tick it, no new run. Else workflow_run ref=workflow:onboarding/my_case git_ref=<the cc/ branch you pushed> wait_sec=240, then run_get with the run ref it returned every few minutes until it ends"
     },
     {
      "id": "merge",
@@ -242,7 +242,7 @@
       "manual": true
      },
      "then": "main is live for you; a version tag publishes it for others.",
-     "cli": "git switch main && git merge --ff-only cc/my-first-workflow && git push"
+     "cli": "git switch main && git merge --ff-only cc/my-first-workflow && git push (use the cc/ branch you pushed)"
     }
    ]
   },

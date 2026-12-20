@@ -74,7 +74,7 @@ def test_guide_get_shape_and_ticks(rpc):
     ("guide_define", {**A, "step": "no-such-step"}, "no step 'no-such-step'"),
     ("guide_get", {"app": "Onboarding", "guide": "lumid-101"}, "lowercase id"),
     ("guide_get", {"app": "other", "guide": "lumid-101"}, "is it installed"),
-    ("agent_get", {"ref": "app:onboarding", "path": "ui/idea.md"}, "unexpected argument"),
+    ("agent_get", {"ref": "app:onboarding", "path": "ui/start.md"}, "unexpected argument"),
     ("workflow_run", {"ref": "workflow:onboarding/solve_case", "inputs": {"effort": "quick"}}, "unexpected argument"),
     ("workflow_run", {"ref": "workflow:onboarding/nope"}, "not found"),
 ])
@@ -179,3 +179,35 @@ def test_guide_falls_back_to_the_bundle_on_an_older_identity(tmp_path):
                                                                   "GET /me/apps/onboarding/bundle"]
     finally:
         r.close()
+
+
+def test_version_and_graders_follow_the_fixture(rpc):
+    """The stub answers the fixture's version and graders (it said 0.2.0 and no grade_tweets until v0.2.17)."""
+    want = json.loads((FIXTURE / "app.json").read_text())
+    err, txt = rpc.tool("app_get", ref="app:onboarding")
+    assert not err and json.loads(txt)["version"] == want["version"]
+    err, txt = rpc.tool("measure_instruments")
+    assert not err
+    for m in want["modules"]:
+        assert m["id"] in txt
+    assert want["workflows"]["tweet_signal"]["stages"][-1] == {"id": "analyze", "module": "grade_tweets"}
+
+
+def test_a_run_is_stamped_now_and_finishes_inside_its_wait(rpc):
+    """A fixed ts read as yesterday and 171 s beat a 120 s wait: a real claude refused to tick check-setup (12-19)."""
+    import re
+    from datetime import datetime, timezone
+    rpc.tool("guide_get", **A)   # creates the state file
+    tss = []
+    for _ in range(2):
+        err, txt = rpc.tool("workflow_run", ref="workflow:onboarding/check_setup", wait_sec=120)
+        assert not err, txt
+        ts = re.search(r"check_setup@(\d{8}T\d{6}Z)", txt).group(1)
+        age = (datetime.now(timezone.utc) - datetime.strptime(ts, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)).total_seconds()
+        assert -5 < age < 60
+        secs = int(re.search(r"\| (\d+) s \|", txt).group(1))
+        assert secs < 120
+        tss.append(ts)
+    assert tss[0] < tss[1]                      # two runs in one second still get distinct, increasing ids
+    err, txt = rpc.tool("run_get", ref="run:onboarding/check_setup@latest")
+    assert not err and tss[1] in txt

@@ -18,7 +18,7 @@ def _pick(gate: str) -> list:
     if gate == "all":
         return [(n, GATES[n], TITLES[n], Ctx) for n in GATES]
     if gate == "onb":
-        return [(n, ONB_GATES[n], ONB_TITLES[n], OnbCtx) for n in ONB_GATES]
+        return [(n, ONB_GATES[n], ONB_TITLES[n], OnbCtx) for n in ONB_GATES if not n.endswith("-tick")]
     if gate in ONB_GATES:
         return [(gate, ONB_GATES[gate], ONB_TITLES[gate], OnbCtx)]
     if gate.isdigit() and int(gate) in GATES:

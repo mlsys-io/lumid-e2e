@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://xp.io/schemas/app.v2.json
 id: tweet_signal
-title: "3. Turn tweets into a trading signal"
+title: "2. Turn tweets into a trading signal (GPU)"
 about: An AI reads a market commentator's tweets live from FinData, scores each one with an open model on a GPU,
   turns the scores into one trade on a settled bitcoin market, and a grader has Quant Research's backtester replay
   it on the real Kalshi tape. About 5 minutes, free models, no keys.

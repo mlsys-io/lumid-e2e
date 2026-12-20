@@ -202,6 +202,7 @@ class Ctx:
         def go():
             s, raw, secs = run_claude(prompt, self.mcp_config, cwd or self.clone, self.genv(), native_tools=native,
                                       timeout=timeout, extra_args=list(extra_args))
+            self.saw(s)
             ex = "\n".join(self._excerpt(s)) or raw[-800:]
             try:
                 sj.assert_session_ok(s)
@@ -228,13 +229,20 @@ class Ctx:
             return (f"tools={sorted({sj.short(t.name) for t in s.tool_uses})} cost=${cost}" if cost is not None else "", ex)
         return self.step(name, go)
 
+    def saw(self, s: sj.Stream) -> None:
+        """Called with every claude session's stream before its checks (a subclass may count what it did)."""
+
+    def skip(self, name: str, why: str) -> None:
+        self.report.skip(name, why)
+        print(self.red(f"  [SKIP] {name} — {why}"), flush=True)
+
     @staticmethod
     def _excerpt(s: sj.Stream) -> list[str]:
         out = []
         for t in s.tool_uses:
             out.append(f"> tool_use {t.name} {json.dumps(t.input)[:200]}")
-        for r in s.tool_results:
-            out.append(f"< tool_result{' [isError]' if r.is_error else ''}: {r.text[:300]}")
+        for r in s.tool_results:   # an error is kept whole: it is usually the reason the step failed
+            out.append(f"< tool_result{' [isError]' if r.is_error else ''}: {r.text if r.is_error else r.text[:300]}")
         if s.assistant_text:
-            out.append("assistant: " + s.assistant_text[:500])
+            out.append("assistant: " + s.assistant_text[:4000])
         return out

@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://xp.io/schemas/app.v2.json
 id: speed_up_polar
-title: "2. Make code faster and more accurate (polar_express)"
+title: "3. Make code faster and more accurate (polar_express)"
 about: An AI scientist proposes ideas to improve a numerical routine, tries the best one by editing real code in a
   sandbox, and a separate grader runs the task's official evaluator. 10-30 minutes on CPU, free model, no keys.
 notes: |

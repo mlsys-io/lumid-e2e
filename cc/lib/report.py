@@ -16,6 +16,7 @@ class StepResult:
     secs: float
     detail: str = ""
     excerpt: str = ""
+    skipped: bool = False      # not run, on purpose (the detail says why); does not fail the gate
 
 
 class Report:
@@ -30,25 +31,32 @@ class Report:
         self.steps.append(r)
         return r
 
+    def skip(self, name: str, why: str) -> StepResult:
+        r = StepResult(name, True, 0.0, "skipped: " + why, skipped=True)
+        self.steps.append(r)
+        return r
+
     @property
     def passed(self) -> bool:
         return bool(self.steps) and all(s.ok for s in self.steps)
 
     def render(self, max_excerpt: int = 1500) -> str:
-        n_ok = sum(s.ok for s in self.steps)
+        n_ok = sum(s.ok and not s.skipped for s in self.steps)
+        n_skip = sum(s.skipped for s in self.steps)
         out = [f"# Gate {self.gate} ({self.mode}) — {'PASS' if self.passed else 'FAIL'}",
                "",
                f"{self.title}".strip(),
                f"- when: {datetime.fromtimestamp(self.started, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
-               f"- steps: {n_ok}/{len(self.steps)} passed, total {sum(s.secs for s in self.steps):.1f}s",
+               f"- steps: {n_ok}/{len(self.steps)} passed{f', {n_skip} skipped' if n_skip else ''}, total {sum(s.secs for s in self.steps):.1f}s",
                "",
                "| # | step | result | secs | detail |", "|---|---|---|---|---|"]
         for i, s in enumerate(self.steps, 1):
             d = s.detail.replace("|", "\\|").replace("\n", " ")[:200]
-            out.append(f"| {i} | {s.name} | {'PASS' if s.ok else 'FAIL'} | {s.secs:.1f} | {d} |")
+            out.append(f"| {i} | {s.name} | {'SKIP' if s.skipped else 'PASS' if s.ok else 'FAIL'} | {s.secs:.1f} | {d} |")
         for i, s in enumerate(self.steps, 1):
             if s.excerpt:
-                ex = s.excerpt if len(s.excerpt) <= max_excerpt else s.excerpt[:max_excerpt] + "\n… (truncated)"
+                cap = max_excerpt if s.ok else max(max_excerpt, 12000)   # a failure is read in full, not clipped
+                ex = s.excerpt if len(s.excerpt) <= cap else s.excerpt[:cap] + "\n… (truncated)"
                 out += ["", f"### {i}. {s.name}", "```", ex.rstrip(), "```"]
         return self.red("\n".join(out) + "\n")
 
