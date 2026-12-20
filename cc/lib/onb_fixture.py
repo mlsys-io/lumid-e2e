@@ -33,12 +33,7 @@ FILES = [
     "workflows/bring_your_task.yaml",
     "experiments/evolve_case.yaml",
     "experiments/evolve_signal.yaml",
-    "ui/start.md",
-    "ui/idea.md",
-    "ui/platform.md",
-    "ui/storage.md",
-    "ui/glossary.md",
-    "ui/troubleshooting.md",
+    "ui/start.md",  # v0.2.28: the app's one page (idea/platform/storage/glossary/troubleshooting folded in)
 ]
 # The four examples, easiest first: each is a chain observe -> hypothesize -> act -> analyze (a measurement).
 EXAMPLES = ["solve_case", "speed_up_polar", "tweet_signal", "reaction_mechanism"]

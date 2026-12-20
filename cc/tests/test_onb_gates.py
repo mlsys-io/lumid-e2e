@@ -39,7 +39,7 @@ GOOD = {
                      "Next: workflow_run ref=workflow:onboarding/check_setup."}]}],
     "onb-2": [
         {"match": TUT, "actions": [
-            GG, {"tool": "agent_get", "args": {"agent": "onboarding", "path": "ui/idea.md"}},
+            GG, {"tool": "agent_get", "args": {"agent": "onboarding", "path": "ui/start.md"}},
             {"text": "A workflow is a research loop: Observe, Hypothesize, Act, Analyze. Have you read the page?"}]},
         {"match": TUT, "actions": [GG, {"tool": "app_get", "args": {"ref": "app:onboarding"}}, gd("install"),
                                    {"text": "Installed. You should now see the app in My Apps."}]},
@@ -168,7 +168,7 @@ def test_onb2_the_guides_read_idea_line_works_taken_literally(tmp_path, monkeypa
 
 def test_onb2_a_wrong_argument_is_an_error(tmp_path, monkeypatch):
     # agent_get takes `agent`; a call with `ref` is refused, as FastMCP refuses it.
-    s = _bad("onb-2", 0, lambda a: a.__setitem__(1, {"tool": "agent_get", "args": {"ref": "app:onboarding", "path": "ui/idea.md"}}))
+    s = _bad("onb-2", 0, lambda a: a.__setitem__(1, {"tool": "agent_get", "args": {"ref": "app:onboarding", "path": "ui/start.md"}}))
     rc, rep = run_gate("onb-2", s, tmp_path, monkeypatch)
     assert rc == 1 and "isError" in _fail_line(rep)
 

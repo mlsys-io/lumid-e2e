@@ -1,40 +1,10 @@
 {
- "version": "0.2.0",
+ "version": "0.2.30",
  "pages": [
   {
    "id": "start",
    "title": "Start here",
-   "heading": "Learn Lumid: your first AI scientist",
-   "hidden": false
-  },
-  {
-   "id": "idea",
-   "title": "The idea",
-   "heading": "The idea",
-   "hidden": false
-  },
-  {
-   "id": "platform",
-   "title": "What Lumid gives you",
-   "heading": "What Lumid gives you",
-   "hidden": false
-  },
-  {
-   "id": "storage",
-   "title": "Where things live",
-   "heading": "Where things live",
-   "hidden": false
-  },
-  {
-   "id": "glossary",
-   "title": "Words",
-   "heading": "Words",
-   "hidden": true
-  },
-  {
-   "id": "troubleshooting",
-   "title": "When something goes wrong",
-   "heading": "When something goes wrong",
+   "heading": "Your first AI scientist",
    "hidden": false
   }
  ],
@@ -115,7 +85,7 @@
     },
     {
      "id": "analyze",
-     "module": "backtest"
+     "module": "grade_tweets"
     }
    ]
   }
@@ -148,6 +118,10 @@
   {
    "id": "grade_chem",
    "title": "Reaction mechanism grader"
+  },
+  {
+   "id": "grade_tweets",
+   "title": "Trading signal grader"
   }
  ],
  "services": {

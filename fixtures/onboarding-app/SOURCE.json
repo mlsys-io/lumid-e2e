@@ -1,7 +1,7 @@
 {
  "app": "onboarding",
  "repo": "xp.io onboarding (layout v2)",
- "commit": "43519bae07f06f2a595248e77d63b45fb0f6a793",
+ "commit": "6e40f3e2a070a8d717a970d66d78927686588794",
  "files": [
   ".xpcloud.yaml",
   "CLAUDE.md",
@@ -15,11 +15,6 @@
   "workflows/bring_your_task.yaml",
   "experiments/evolve_case.yaml",
   "experiments/evolve_signal.yaml",
-  "ui/start.md",
-  "ui/idea.md",
-  "ui/platform.md",
-  "ui/storage.md",
-  "ui/glossary.md",
-  "ui/troubleshooting.md"
+  "ui/start.md"
  ]
 }

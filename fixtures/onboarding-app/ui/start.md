@@ -1,11 +1,22 @@
-# Learn Lumid: your first AI scientist
+# Your first AI scientist
 
-In about an hour you will run four small research loops, read how each was scored, then build and improve one of your own.
-You need no keys. Sandboxes come from lum.id, and the models are free.
+Run four small research loops, see how each is scored, then build and improve your own.
+You need only your lum.id sign-in. lum.id lends each run its computers and its model.
 
-**Start the guide** with the Guide button at the top right. It shows each step and ticks it off as you go.
+**Press "Start the guide"** at the top right. It walks you through every step and ticks each one off.
 
-## Step 0: check your setup
+## The idea
+
+Every example is the same loop of four boxes:
+
+1. **Observe**: gather what is known.
+2. **Hypothesize**: decide what to try.
+3. **Act**: do it, on a computer lum.id lends the run.
+4. **Analyze**: a separate grader scores it. The agent cannot see or change the grader.
+
+To improve a loop, you run two versions side by side. This is an **experiment**, and it ends in a verdict.
+
+## First: check your setup
 
 ```lumid:action
 label: Check my setup
@@ -16,23 +27,48 @@ loop: check_setup
 
 ## The four examples, easiest first
 
-| Example | What happens | Time | Compute |
-|---|---|---|---|
-| 1. Solve a consulting case | An AI answers a real case; a grader checks it against the answer key | ~3 min | CPU sandbox |
-| 2. Make code faster | An agent edits a numerical routine and scores each version | 10-30 min | CPU sandboxes |
-| 3. Tweets to a trading signal | Live tweets are scored on a GPU; another app backtests the trade | ~10 min | GPU sandbox |
-| 4. Find a reaction mechanism | An AI chemist drives a simulator on a GPU | 20-40 min | GPU sandbox |
+| Example | Time | What a real run got |
+|---|---|---|
+| Solve a consulting case | about 2 min | 75 of 100: two of four key points, and the right final figure |
+| Turn tweets into a trading signal (GPU) | about 5 min | lost $22.25 on a Bitcoin market, $5.21 worse than ignoring the tweets |
+| Make code faster | 15 to 30 min | 6.58, the same as the starter code; the best known answer scores 26.41 |
+| Find a reaction mechanism (GPU) | 15 to 30 min | 56.3 of 100: the right slowest step, but the energy barriers were off |
 
-Each one is drawn as the same four boxes: **Observe → Hypothesize → Act → Analyze**.
-Analyze is always a separate grader, which the agent cannot see or change.
+These runs used the free model, in December 2026. Yours will differ a little each time.
+The full results are in `examples/real-runs.md` in this app's files.
 
 ```lumid:native
 key: app-workflows
 ```
 
+## Change a workflow in Studio
+
+1. Press **Make my own copy** on this app. You can only change your own copy.
+2. Open a workflow and press the pencil, **Edit this workflow**.
+3. On **Steps**, each stage is a box. Click one to change it, or add, remove and reorder them.
+4. Press **Save**. It is live for you at once, as a git commit. Nothing runs until you press Run.
+
+## Use it from Claude Code
+
+Claude Code is an AI assistant in your terminal. It can run these examples, explain results and change this app's files.
+
+1. Install Claude Code from claude.com/claude-code and sign in. It needs its own Claude account; lum.id does not cover it.
+2. Press the **Claude Code** button. Paste the first block into a terminal, once per computer.
+3. Paste the second block. It downloads this app and opens Claude Code inside it.
+4. Type `/mcp__lumid__tutorial` to walk this guide there. Or just ask, like "Run the consulting case and explain the score."
+
+Claude Code changes files only through git, on a draft branch. It asks you before it merges or publishes.
+
+## If something goes wrong
+
+The run page says what happened, in words.
+
+- **No money left for sandboxes today**: close sandboxes you no longer use, or try after 00:00 UTC.
+- **A score of 0**: read the reason under the score. It names what failed.
+- **Every GPU was busy**: the tweets example uses the free model instead. Run again later for the GPU.
+
 ```lumid:ask
 prompts:
-  - Which example should I run first, and what will I see?
-  - Explain the four boxes of a workflow in plain words
-  - What does it cost me to run these?
+  - Which example should I run first?
+  - My last run failed. What happened?
 ```
