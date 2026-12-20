@@ -58,7 +58,7 @@
     },
     {
      "id": "claude-code-machine",
-     "say": "Open Claude Code and copy the first block, Set up this computer. You do it once per computer.",
+     "say": "First install Claude Code from claude.com/claude-code and sign in; it needs its own Claude account. Then press the Claude Code button and paste the first block into a terminal, once per computer.",
      "show": {
       "target": "claude_code.button"
      },

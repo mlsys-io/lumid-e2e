@@ -27,16 +27,37 @@ loop: check_setup
 
 ## The four examples, easiest first
 
-| Example | Time |
-|---|---|
-| Solve a consulting case | about 2 min |
-| Turn tweets into a trading signal (GPU) | about 5 min |
-| Make code faster | 15 to 30 min |
-| Find a reaction mechanism (GPU) | 15 to 30 min |
+| Example | Time | What a real run got |
+|---|---|---|
+| Solve a consulting case | about 2 min | 75 of 100: two of four key points, and the right final figure |
+| Turn tweets into a trading signal (GPU) | about 5 min | lost $22.25 on a Bitcoin market, $5.21 worse than ignoring the tweets |
+| Make code faster | 15 to 30 min | 6.58, the same as the starter code; the best known answer scores 26.41 |
+| Find a reaction mechanism (GPU) | 15 to 30 min | 56.3 of 100: the right slowest step, but the energy barriers were off |
+
+These runs used the free model, in December 2026. Yours will differ a little each time.
+The full results are in `examples/real-runs.md` in this app's files.
 
 ```lumid:native
 key: app-workflows
 ```
+
+## Change a workflow in Studio
+
+1. Press **Make my own copy** on this app. You can only change your own copy.
+2. Open a workflow and press the pencil, **Edit this workflow**.
+3. On **Steps**, each stage is a box. Click one to change it, or add, remove and reorder them.
+4. Press **Save**. It is live for you at once, as a git commit. Nothing runs until you press Run.
+
+## Use it from Claude Code
+
+Claude Code is an AI assistant in your terminal. It can run these examples, explain results and change this app's files.
+
+1. Install Claude Code from claude.com/claude-code and sign in. It needs its own Claude account; lum.id does not cover it.
+2. Press the **Claude Code** button. Paste the first block into a terminal, once per computer.
+3. Paste the second block. It downloads this app and opens Claude Code inside it.
+4. Type `/mcp__lumid__tutorial` to walk this guide there. Or just ask, like "Run the consulting case and explain the score."
+
+Claude Code changes files only through git, on a draft branch. It asks you before it merges or publishes.
 
 ## If something goes wrong
 

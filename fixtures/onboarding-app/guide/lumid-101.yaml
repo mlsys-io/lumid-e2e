@@ -34,7 +34,7 @@ chapters:
     then: "You should now see four ticks. If one is a cross, it says what to fix."
     cli: "workflow_run ref=workflow:onboarding/check_setup wait_sec=120"
   - id: claude-code-machine
-    say: "Open Claude Code and copy the first block, Set up this computer. You do it once per computer."
+    say: "First install Claude Code from claude.com/claude-code and sign in; it needs its own Claude account. Then press the Claude Code button and paste the first block into a terminal, once per computer."
     show: {target: claude_code.button}
     done_when: {cc_token_exists: true}
     then: "You should now have a Claude Code token. In a terminal, `claude mcp list` shows lumid."
