@@ -731,13 +731,28 @@ def onb5(c: OnbCtx) -> None:
                         f"the gap over current is bigger than the noise, over {third} it is not")
         c.state_file.write_text(json.dumps(st, indent=1))
         return (f"evolve_case now has runs of {[v['id'] for v in e['versions']]}", "")
-    c.step("you ran evolve_case in Studio: every version on main has runs", ran_in_studio)
-    c.claude_step("tutorial: the experiment's verdict is read and the step ticks", c.tutorial(),
-                  tools=["guide_get", "experiment_get", "guide_define"], forbid=_FILE_WRITES,
-                  text=[r"(?i)structured"] if c.mode == "fakes" else [r"(?i)verdict|leads|noise|version"],
-                  inputs=[dict(tool="experiment_get", ref=f"experiment:{c.app}/evolve_case"),
-                          dict(tool="guide_define", step="run-experiment")],
-                  after=_ticked(c, "run-experiment"))
+    if c.mode == "fakes":
+        c.step("you ran evolve_case in Studio: every version on main has runs", ran_in_studio)
+        c.claude_step("tutorial: the experiment's verdict is read and the step ticks", c.tutorial(),
+                      tools=["guide_get", "experiment_get", "guide_define"], forbid=_FILE_WRITES,
+                      text=[r"(?i)structured"],
+                      inputs=[dict(tool="experiment_get", ref=f"experiment:{c.app}/evolve_case"),
+                              dict(tool="guide_define", step="run-experiment")],
+                      after=_ticked(c, "run-experiment"))
+    else:
+        # Live, nothing runs the experiment (a full verdict is 3 runs of every version, far past the run budget), so
+        # the version merged above has no runs. Ticking would claim a verdict that does not exist; a real claude
+        # rightly refused on 12-19. The honest outcome: read it, say the new version has no runs, leave the step.
+        def not_ticked(_s: sj.Stream | None = None):
+            if "run-experiment" in c.progress():
+                raise StepFail("run-experiment was ticked although the new version has no runs")
+        c.claude_step("tutorial: the verdict is read; the new version has no runs yet, so the step is not ticked",
+                      c.tutorial(), tools=["guide_get", "experiment_get"],
+                      forbid=_FILE_WRITES + ["re:^mcp__lumid__(guide_define|workflow_run|experiment_define)$"],
+                      text=[r"(?i)verdict", r"(?i)no (scored )?runs|not (been )?run|hasn't (been )?run|0 runs|"
+                                           r"isn't in the results|not in the results|needs? (3|three)"],
+                      inputs=[dict(tool="experiment_get", ref=f"experiment:{c.app}/evolve_case")],
+                      after=not_ticked)
 
     def last_manual():
         if "read-verdict" in c.progress():
