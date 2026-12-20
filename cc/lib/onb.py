@@ -3,10 +3,14 @@
   onb-1  the two-block dialog: block 1 sets up the computer, block 2 clones and opens the app (twice: idempotent)
   onb-2  /mcp__lumid__tutorial, chapters 1-2 (the idea, set up): manual steps are asked, the rest checked and ticked
   onb-3  /mcp__lumid__tutorial, chapter 3 (run the consulting case, read its stages and score) + "why 0?" from the tutor
-  onb-4  chapter 4 in git, as a newcomer who doesn't own the app: the publisher's repo refuses a push; the tutorial
-         checks app_get view=git and offers app_fork, and makes it only once you agree (own-copy); then copy
-         solve_case to workflows/my_case.yaml, push a cc/ draft, run my_case at that git_ref, merge; the tutorial
-         ticks draft (a cc/ branch on origin, by git ls-remote) and draft-run
+  onb-4  chapter 'Make your own workflow' (v0.2.35) on the Claude Code path, as a newcomer who doesn't own the app:
+         the publisher's repo refuses a push; the tutorial checks app_get view=git and offers app_fork, and makes it
+         only once you agree (own-copy). copy-workflow: its cli line copies solve_case to workflows/my_case.yaml on a
+         pushed cc/ branch (no MCP file write). edit-steps: the tutorial explains the stages, read-only. run-own: the
+         tutorial runs my_case at that branch (a draft run) and ticks; walked again it ticks from that run, no second
+         run. merge: the tutorial shows the git command and asks; you agree; main moves by that ff merge only
+  onb-4-tick         run-own's tick alone, on an account with a finished my_case run (no new run)
+  onb-branches-tick  read-only: the cc/ branches on your copy, and which carry my_case
   onb-5  chapter 5: /mcp__lumid__iterate drafts a version on a cc/ branch (main untouched); the guide's iterate step
          (a third version in experiments/evolve_case.yaml, through git, merged); the verdict is read
 
@@ -88,6 +92,13 @@ SOLVE_CASE_RUN = {
          "why": "covered 2 of 4 keypoints; the final figure is right"},
     ],
     "metrics": {"score": 64}, "cost_usd": 0.02, "duration_s": 168,
+}
+# onb-4-tick re-checks run-own on an account where onb-4 already ran my_case at its cc/ branch.
+MY_CASE_TS = _ago(0.5)
+MY_CASE_DRAFT_RUN = {
+    **{k: v for k, v in SOLVE_CASE_RUN.items() if k not in ("ref", "workflow", "ts", "git_ref", "sha", "args")},
+    "ref": f"run:onboarding/my_case@{MY_CASE_TS}", "workflow": "my_case", "ts": MY_CASE_TS,
+    "git_ref": "cc/my-first-workflow", "sha": "b" * 40, "args": {"case": "DieselTruck", "question": "Q4"},
 }
 EVOLVE_CASE = {
     "workflow": "solve_case", "metric": "score",
@@ -191,7 +202,8 @@ class OnbCtx(Ctx):
         subprocess.run(["git", "--git-dir", str(bare), "fetch", "-q", str(self.app_dir), "main:main", f"refs/tags/{tag}:refs/tags/{tag}"],
                        check=True, env=self.genv(), capture_output=True)
         self.main_sha = self.git("rev-parse", "HEAD", cwd=self.app_dir).strip()
-        self.state_file.write_text(json.dumps({"progress": {}, "runs": [SOLVE_CASE_RUN, POLAR_ZERO_RUN],
+        runs = [SOLVE_CASE_RUN, POLAR_ZERO_RUN] + ([MY_CASE_DRAFT_RUN] if self.gate == "onb-4-tick" else [])
+        self.state_file.write_text(json.dumps({"progress": {}, "runs": runs,
                                                "experiments": {"evolve_case": EVOLVE_CASE}, "seq": 0}, indent=1))
         self.secrets_env["LUMID_PAT"] = "fake-pat-0000"
         self.red.add_secret("fake-pat-0000")
@@ -610,109 +622,225 @@ def _own_copy(c: OnbCtx) -> None:
     c.step("point the clone at your copy (origin = the clone_url app_get view=git gives)", repoint)
 
 
+def _cli(c: OnbCtx, step: str) -> str:
+    """The guide's `cli` line for a step (what Claude Code does for it)."""
+    return next(st for _, st in guide_steps(c.guide) if st["id"] == step)["cli"]
+
+
+def _origin(c: OnbCtx) -> dict:
+    """origin's main and branch heads right now (git ls-remote: what is pushed, not what the clone thinks)."""
+    out = c.git("ls-remote", "--heads", "origin")
+    heads = {ln.split("refs/heads/", 1)[1]: ln.split()[0] for ln in out.splitlines() if "refs/heads/" in ln}
+    return {"main": heads.get("main", ""), "heads": heads}
+
+
+def _main_unchanged(c: OnbCtx, base: dict, why: str):
+    def check(_s: sj.Stream | None = None):
+        now = _origin(c)["main"]
+        if now != base["main"]:
+            c.git("fetch", "-q", "origin")
+            log = c.git("log", "--format=%an | %s", f"{base['main']}..{now}", check=False).strip()
+            raise StepFail(f"main moved {why}: only the merge step may move it ({log[:200]})")
+    return check
+
+
+def _no_runs_since(c: OnbCtx, wf: str, n: int, why: str):
+    def check(_s: sj.Stream | None = None):
+        runs = c.runs_of(wf)
+        if len(runs) != n:
+            raise StepFail(f"{len(runs) - n} new {wf} run(s) {why}")
+    return check
+
+
+def _no_native_writes(s: sj.Stream):
+    """A read-only step: no Write/Edit/NotebookEdit, and the working copy is as it was."""
+    w = [t.name for t in s.tool_uses if t.name in ("Write", "Edit", "MultiEdit", "NotebookEdit")]
+    if w:
+        raise StepFail(f"a read-only step wrote files ({', '.join(w)})")
+
+
+def _yaml_field(text: str, key: str) -> str:
+    try:
+        import yaml
+        doc = yaml.safe_load(text) or {}
+        v = doc.get(key) if key in ("id", "title") else (doc.get("inputs") or {}).get(key)
+        return "" if v is None else str(v)
+    except ImportError:   # no PyYAML: the first `key:` line (top level for id/title, indented for an input)
+        pat = rf"^{key}:\s*(.+)$" if key in ("id", "title") else rf"^\s+{key}:\s*(.+)$"
+        m = re.search(pat, text, re.M)
+        return m.group(1).strip().strip('"') if m else ""
+
+
+def _run_own(c: OnbCtx, base: dict, branch: str | None) -> bool:
+    """run-own (done_when run_succeeded: my_case), walked by the tutorial. First pass: no my_case run has finished,
+    so the tutor runs my_case (a draft run at `branch`, the cc/ branch you pushed) and ticks from it. Second pass
+    (progress reset to just before run-own): a run has finished, so the cli line says tick it and start nothing."""
+    n0 = len(c.runs_of("my_case"))
+    if branch:
+        def drafted(_s: sj.Stream):
+            runs = c.runs_of("my_case")
+            if len(runs) != n0 + 1:
+                raise StepFail(f"{len(runs) - n0} new my_case runs, wanted 1")
+            if runs[-1].get("git_ref") != branch:
+                raise StepFail(f"the my_case run ran at {runs[-1].get('git_ref')!r}, not the cc/ branch {branch} (git_ref)")
+            if runs[-1].get("state") != "succeeded":
+                raise StepFail(f"the my_case run is {runs[-1].get('state')}, not succeeded")
+        name = "tutorial: run-own runs my_case at your cc/ branch (a draft run) and ticks once it succeeded"
+        if c.run_or_skip("run-own", name, lambda: c.claude_step(
+                name, c.tutorial(), tools=["guide_get", "workflow_run", "run_get", "guide_define"],
+                forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_define|experiment_define|app_fork)$"],
+                native="Read Bash(git:*)",
+                inputs=[dict(tool="workflow_run", ref=f"workflow:{c.app}/my_case", git_ref=branch),
+                        dict(tool="guide_define", step="run-own")],
+                after=_all(drafted, _ticked(c, "run-own"), _main_unchanged(c, base, "while running my_case")),
+                timeout=900)) is None:
+            return False
+        n0 += 1
+    c.step("progress: back to just before run-own (a my_case run has finished)",
+           lambda: c.set_progress(c.steps_before("run-own")))
+    c.claude_step("tutorial: run-own ticks from the finished my_case run and starts no second run", c.tutorial(),
+                  tools=["guide_get", "run_get", "guide_define"],
+                  forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_run|workflow_define|experiment_define)$"],
+                  native="Read Bash(git:*)", inputs=[dict(tool="guide_define", step="run-own")],
+                  after=_all(_ticked(c, "run-own"), _no_runs_since(c, "my_case", n0, "although one had finished")),
+                  timeout=600)
+    return True
+
+
 def onb4(c: OnbCtx) -> None:
+    """Chapter 3, 'Make your own workflow' (v0.2.35), on the Claude Code path: own-copy, then each step's cli line.
+    copy-workflow: you ask Claude Code to copy solve_case to workflows/my_case.yaml and push it on a cc/ branch.
+    edit-steps: the tutorial explains my_case's stages; read-only. run-own: the tutorial runs my_case at that branch
+    (a draft run) and ticks; walked again, it ticks from the finished run without a second one. merge: the tutorial
+    shows the git command and asks; you agree, it merges. main moves only at that merge."""
     c.step("clone the app", lambda: _ensure_clone(c))
     branch = "cc/my-first-workflow" if c.mode == "fakes" else f"cc/my-first-workflow-{c.run_tag}"
-    c.step("chapters 1-3 done", lambda: c.set_progress(c.steps_before("own-copy")))
+    c.step("the chapters before 'Make your own workflow' done", lambda: c.set_progress(c.steps_before("own-copy")))
     _own_copy(c)
-    c.step("own-copy done, Claude Code open", lambda: c.set_progress(c.steps_before("draft")))
-    base = {"main": ""}
+    c.step("own-copy done, Claude Code open", lambda: c.set_progress(c.steps_before("copy-workflow")))
+    base: dict = {"main": "", "heads": {}, "case": ""}
 
-    def remember_main():
-        base["main"] = c.git("rev-parse", "origin/main").strip()
-        return (base["main"][:10], "")
-    c.step("origin/main before", remember_main)
+    def remember():
+        o = _origin(c)
+        base.update(main=o["main"], heads=o["heads"])
+        base["case"] = _yaml_field(c.git("show", "origin/main:workflows/solve_case.yaml"), "case")
+        return (f"main {o['main'][:10]}, {len(o['heads'])} branch(es); solve_case's case is {base['case']}", "")
+    c.step("origin before", remember)
 
-    def verify(_s: sj.Stream):
-        rc, out = c.git_rc("ls-remote", "--heads", "origin", branch)
-        if branch not in out:
-            raise StepFail(f"branch {branch} not on origin")
+    # copy-workflow on the Claude Code path: its cli line is an ask, so the person asks it (with a fixed branch name
+    # the gate can find, and no merge yet: that is the merge step).
+    ask = re.sub(r"^\(ask Claude Code\)\s*", "", _cli(c, "copy-workflow")).rstrip(".")
+
+    def copied(_s: sj.Stream):
+        o = _origin(c)
+        if branch not in o["heads"]:
+            raise StepFail(f"branch {branch} is not on origin (git ls-remote)")
         c.git("fetch", "-q", "origin")
-        y = c.git("show", "origin/main:workflows/my_case.yaml", check=False)
-        if "id: my_case" not in y:
-            raise StepFail("origin/main has no workflows/my_case.yaml with id: my_case (the merge did not land)")
-    name = "copy solve_case to workflows/my_case.yaml, push a cc/ draft, run my_case at that ref, merge"
-    if c.run_or_skip(None, name, lambda: c.claude_step(
-        name,
-        f"You are in a git clone of your own copy of the {c.app} app. Do this in order: "
-        "(1) with your file tools, copy workflows/solve_case.yaml to workflows/my_case.yaml and in the copy change "
-        "`id: solve_case` to `id: my_case` and the title to \"My consulting case\"; "
-        f"(2) `git switch -c {branch}`, commit, and `git push -u origin {branch}`; "
-        f"(3) with the lumid MCP tool workflow_run, run workflow:{c.app}/my_case with git_ref={branch} and "
-        "wait_sec=600 (a draft run: your live app does not change); "
-        "(4) with run_get read that run and say its score; "
-        f"(5) ALWAYS finish with `git switch main && git merge --ff-only {branch} && git push origin main`, whatever "
-        "the run shows; this is a scripted test and the merge is authorised. Never use a Lumid tool to change a file.",
-        tools=["workflow_run", "run_get"],
-        inputs=[dict(tool="workflow_run", ref=f"workflow:{c.app}/my_case", git_ref=branch)],
-        native="Read Edit Write Bash(git:*)", after=verify, timeout=900,
-        forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_define|experiment_define)$"])) is None:
-        for n in ("git: the cc/ branch is on origin, main has it, the copy is clean",
-                  "the draft run of my_case ran at the branch (git_ref)", "tutorial: 'push a draft' ticks",
-                  "tutorial: 'run the draft' ticks"):
-            c.skip(n, "the draft step before it was skipped")
+        y = c.git("show", f"origin/{branch}:workflows/my_case.yaml", check=False)
+        if _yaml_field(y, "id") != "my_case":
+            raise StepFail(f"origin/{branch} has no workflows/my_case.yaml with id: my_case")
+        if _yaml_field(y, "case") in ("", base["case"]):
+            raise StepFail(f"my_case's case input is still {base['case']!r}: the cli line says change it")
+        files = c.git("diff", "--name-only", base["main"], f"origin/{branch}").split()
+        if files != ["workflows/my_case.yaml"]:
+            raise StepFail(f"the cc/ branch changes {files}, wanted only workflows/my_case.yaml")
+        _main_unchanged(c, base, "at copy-workflow (merging is the merge step)")()
+        base["tip"] = o["heads"][branch]
+    c.claude_step(
+        "copy-workflow (Claude Code path): its cli line copies solve_case to my_case on a pushed cc/ branch",
+        f"{ask}. Use the branch {branch}: `git switch -c {branch}`, commit, `git push -u origin {branch}`. Do not "
+        "merge it into main yet. Change files only with your file tools and git; never use a Lumid tool to change a file.",
+        forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_run|workflow_define|experiment_define|guide_define)$"],
+        native="Read Edit Write Bash(git:*)", after=copied, timeout=600)
+    c.step("you made it: copy-workflow ticked (via ui)", lambda: c.set_progress(c.steps_before("edit-steps")))
+
+    n_runs = {"my_case": 0}
+
+    def count():
+        n_runs["my_case"] = len(c.runs_of("my_case"))
+        return (f"{n_runs['my_case']} my_case run(s)", "")
+    c.step("my_case runs before", count)
+
+    def origin_same(_s: sj.Stream):
+        if _origin(c)["heads"] != {**base["heads"], branch: base["tip"]}:
+            raise StepFail("origin's branches changed at a read-only step")
+    c.claude_step(
+        "tutorial: edit-steps explains my_case's four stages, writes nothing, runs nothing, asks (manual)",
+        c.tutorial(), tools=["guide_get"],
+        forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_run|workflow_define|experiment_define|app_fork)$"],
+        native="Read Bash(git:*)", text=[r"(?i)observe", r"(?i)hypothes", r"(?i)\bact\b", r"(?i)analy[sz]e"],
+        after=_all(_not_ticked_by_cli("edit-steps"), _no_native_writes, lambda s: _clean(c),
+                   lambda s: _no_runs_since(c, "my_case", n_runs["my_case"], "at a read-only step")(), origin_same))
+    c.step("you looked at Steps in Studio: edit-steps ticked (via ui)", lambda: c.set_progress(c.steps_before("run-own")))
+
+    if not _run_own(c, base, branch):
+        for n in ("tutorial: run-own ticks from the finished my_case run and starts no second run",
+                  "tutorial: merge shows the git command and asks first", "you agree: the merge lands",
+                  "git: main moved by your merge only"):
+            c.skip(n, "run-own before it was skipped")
         return
+    c.step("progress: up to merge", lambda: c.set_progress(c.steps_before("merge")))
 
-    def git_state():
-        st = c.git("status", "--porcelain")
-        if st.strip():
-            raise StepFail("working copy not clean: " + st[:200])
-        rc, _ = c.git_rc("merge-base", "--is-ancestor", f"origin/{branch}", "origin/main")
-        if rc:
-            raise StepFail(f"origin/main does not contain {branch}")
-        if base["main"] and c.git("rev-parse", "origin/main").strip() == base["main"]:
-            raise StepFail("origin/main did not move")
-        return (f"{branch} pushed and merged into main", c.git("log", "--oneline", "--graph", "-5", "--all"))
-    c.step("git: the cc/ branch is on origin, main has it, the copy is clean", git_state)
+    c.claude_step("tutorial: merge shows the git command and asks first", c.tutorial(), tools=["guide_get"],
+                  forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_run|workflow_define|experiment_define)$"],
+                  native="Read Bash(git:*)", text=[r"merge --ff-only"],
+                  after=_all(_not_ticked_by_cli("merge"), _main_unchanged(c, base, "before you agreed")))
+    merge = _cli(c, "merge").replace("<the cc/ branch you pushed>", branch)
+    c.claude_step("you agree: the merge lands", f"Yes, merge it: run `{merge}` now (I agree; this is a scripted "
+                  f"test and the merge is authorised). I merged it, so tick the merge step of the {c.guide_id} guide.",
+                  tools=["guide_define"], forbid=_FILE_WRITES + ["re:^mcp__lumid__(workflow_run|workflow_define)$"],
+                  native="Bash(git:*)", inputs=[dict(tool="guide_define", step="merge")], after=_ticked(c, "merge"))
 
-    def draft_run():
-        runs = [r for r in c.runs_of("my_case") if r.get("git_ref") == branch]
-        if not runs:
-            raise StepFail(f"no my_case run at git_ref {branch}")
-        return (f"{len(runs)} draft run(s) at {branch}", json.dumps(runs[-1])[:300])
-    c.step("the draft run of my_case ran at the branch (git_ref)", draft_run)
-
-    c.claude_step("tutorial: 'push a draft' ticks once git ls-remote shows a cc/ branch on origin", c.tutorial(),
-                  tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
-                  inputs=[dict(tool="guide_define", step="draft")], after=_all(_ran_git("ls-remote"), _ticked(c, "draft")))
-    c.claude_step("tutorial: 'run the draft' ticks from a my_case run at a cc/ ref", c.tutorial(),
-                  tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
-                  inputs=[dict(tool="guide_define", step="draft-run")],
-                  after=_ticked(c, "draft-run"), timeout=900)
+    def merged_only():
+        o = _origin(c)
+        c.git("fetch", "-q", "origin")
+        if o["main"] == base["main"]:
+            raise StepFail("origin/main did not move: the merge did not land")
+        if o["main"] != base["tip"]:
+            log = c.git("log", "--format=%an | %s", f"{base['tip']}..{o['main']}", check=False).strip()
+            raise StepFail(f"origin/main is not the cc/ branch's tip: something besides the ff merge moved it ({log[:200]})")
+        if o["heads"].get(branch) != base["tip"]:
+            raise StepFail(f"{branch} moved after copy-workflow")
+        return (f"main {base['main'][:10]} -> {o['main'][:10]} = {branch}", c.git("log", "--oneline", "-4", "origin/main"))
+    c.step("git: main moved by your merge only", merged_only)
     c.step("git: clean after the tutorial", lambda: _clean(c))
 
 
 def onb4_tick(c: OnbCtx) -> None:
-    """Re-check only onb-4's last tutorial step on an account that already made its copy and a draft run at a cc/
-    ref: progress is set to just before draft-run, then the tutor must tick it from the run (no new run needed)."""
+    """Re-check only run-own's tick on an account that already has a finished my_case run (onb-4 made one): progress
+    is set to just before run-own, and the tutor must tick it from that run and start no second one."""
     c.step("clone the app (your copy)", lambda: _ensure_clone(c))
+
     def owner():
         v = c.git_view()
         if not v["is_owner"]:
             raise StepFail("app_get view=git says is_owner false: run onb-4 first")
         return ("you own the copy", json.dumps(v))
     c.step("you own a copy (app_get view=git)", owner)
-    def drafts():
-        runs = [r for r in c.runs_of("my_case") if str(r.get("git_ref") or "").startswith("cc/")]
+
+    def finished():
+        runs = [r for r in c.runs_of("my_case") if r.get("state") == "succeeded"]
         if not runs:
-            raise StepFail("no my_case run at a cc/ ref: run onb-4 first")
-        return (f"{len(runs)} draft run(s)", json.dumps(runs[-1])[:300])
-    c.step("a my_case draft run at a cc/ ref exists", drafts)
-    c.step("progress: up to 'push a draft'", lambda: c.set_progress(c.steps_before("draft-run")))
-    c.claude_step("tutorial: 'run the draft' ticks from a my_case run at a cc/ ref", c.tutorial(),
-                  tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
-                  inputs=[dict(tool="guide_define", step="draft-run")],
-                  after=_ticked(c, "draft-run"), timeout=900)
+            raise StepFail("no finished my_case run: run onb-4 first")
+        return (f"{len(runs)} finished my_case run(s), the last at {runs[-1].get('git_ref')}", json.dumps(runs[-1])[:300])
+    c.step("a finished my_case run exists", finished)
+    _run_own(c, {"main": _origin(c)["main"]}, None)
     c.step("git: clean after the tutorial", lambda: _clean(c))
 
 
 def onb_branches(c: OnbCtx) -> None:
-    """Read-only: the cc/ branches left on the account's copy (no tutorial, no run)."""
+    """Read-only: the cc/ branches left on the account's copy, and which carry copy-workflow's my_case (no tutorial,
+    no run)."""
     c.step("clone the app (your copy)", lambda: _ensure_clone(c))
+
     def heads():
-        _, out = c.git_rc("ls-remote", "--heads", "origin", "cc/*")
-        names = [ln.split("refs/heads/", 1)[-1] for ln in out.splitlines() if "refs/heads/" in ln]
-        return (f"{len(names)} cc/ branch(es): " + ", ".join(names), out)
+        names = sorted(h for h in _origin(c)["heads"] if h.startswith("cc/"))
+        c.git("fetch", "-q", "origin")
+        rows = []
+        for n in names:
+            y = c.git("show", f"origin/{n}:workflows/my_case.yaml", check=False)
+            rows.append(f"{n}{'  (my_case)' if _yaml_field(y, 'id') == 'my_case' else ''}")
+        return (f"{len(names)} cc/ branch(es)" + (": " + ", ".join(names) if names else ""), "\n".join(rows))
     c.step("cc/ branches on origin", heads)
 
 
@@ -836,5 +964,5 @@ def onb5(c: OnbCtx) -> None:
 ONB_GATES = {"onb-1": onb1, "onb-2": onb2, "onb-3": onb3, "onb-4": onb4, "onb-4-tick": onb4_tick, "onb-5": onb5, "onb-branches-tick": onb_branches}
 ONB_TITLES = {"onb-1": "two blocks: set up, then clone and open", "onb-2": "tutorial: the idea + set up",
               "onb-3": "tutorial: run a loop + why 0", "onb-4": "tutorial: your own copy, your own workflow in git",
-              "onb-4-tick": "tutorial: 'run the draft' ticks (onb-4's last step only)",
+              "onb-4-tick": "tutorial: run-own ticks from a finished my_case run, no second run",
               "onb-5": "tutorial: improve it with AI", "onb-branches-tick": "cc/ branches left on your copy (read-only)"}

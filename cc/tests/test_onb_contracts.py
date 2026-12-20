@@ -191,8 +191,9 @@ def _tool_call(cli: str):
 
     A run step reads "workflow_run ... wait_sec=240, then run_get ref=run:... every few minutes" (app v0.2.19):
     the call is the part before ", then"; _follow_up checks the rest.
-    Since v0.2.34 draft-run opens with a condition ("If a run ... already finished, ... no new run. Else workflow_run
-    ... git_ref=<the cc/ branch you pushed> ..."): the call is the one after "Else", and a <placeholder> is one value."""
+    Since v0.2.34 the own-workflow run step (draft-run, run-own since v0.2.35) opens with a condition ("If a run ...
+    already finished, ... no new run. Else workflow_run ... git_ref=<the cc/ branch you pushed> ..."): the call is the
+    one after "Else", and a <placeholder> is one value."""
     m = re.match(r"If\b.*?\bElse\s+(?=\w)", cli)
     if m:
         cli = cli[m.end():]
@@ -227,9 +228,9 @@ def test_run_steps_start_with_a_short_wait_then_poll_the_run():
             continue
         assert follow[0] == "run_get", sid
         if "ref" not in follow[1]:
-            # v0.2.34 (app 37746e2): the draft run is followed by the ref workflow_run returned, not @latest,
-            # which can be another branch's run of the same workflow.
-            assert sid == "draft-run" and "run_get with the run ref it returned" in STEPS[sid]["cli"], sid
+            # v0.2.34 (app 37746e2): your own workflow's run is followed by the ref workflow_run returned, not
+            # @latest, which can be another branch's run of the same workflow (run-own since v0.2.35).
+            assert sid == "run-own" and "run_get with the run ref it returned" in STEPS[sid]["cli"], sid
             continue
         wf = args["ref"].split("/", 1)[1]
         assert follow[1]["ref"] == f"run:onboarding/{wf}@latest", sid
@@ -268,9 +269,10 @@ def test_slash_command_cli_lines_are_accepted():
 
 def test_iterate_step_is_a_git_change_to_the_experiment_file():
     # Was `/mcp__lumid__iterate experiment:onboarding/evolve_case`, which #269 refuses (workflow refs only).
+    # Since v0.2.35 `say` is the Studio path (Add versions); the Claude Code path is the cli line, through git.
     st = STEPS["iterate"]
     assert not st["cli"].startswith("/mcp__lumid__iterate")
-    assert "experiments/evolve_case.yaml" in st["say"] and "git" in st["say"]
+    assert "experiments/evolve_case.yaml" in st["cli"] and re.search(r"\bcc/ branch\b", st["cli"])
 
 
 def test_iterate_prompt_still_takes_only_workflow_refs():
@@ -293,15 +295,30 @@ def test_tutorial_reads_git_pushed_as_a_branch_glob():
     assert "branch matching" in rule and "git ls-remote --heads origin" in rule
 
 
-def test_draft_step_names_a_cc_branch_and_draft_run_runs_my_case_at_it():
-    assert STEPS["draft"]["done_when"]["git_pushed"] == "cc/*"
-    assert "workflows/my_case.yaml" in STEPS["draft"]["say"] and "id my_case" in STEPS["draft"]["say"]
-    branch = re.search(r"git switch -c (\S+)", STEPS["draft"]["cli"]).group(1)
-    assert STEPS["draft-run"]["done_when"] == {"draft_run": "my_case"}
-    cli = STEPS["draft-run"]["cli"]
-    tool, args = _tool_call(cli)
+def test_make_your_own_workflow_is_copy_edit_run_merge():
+    """v0.2.35: chapter 'Make your own workflow' is own-copy, copy-workflow, edit-steps, run-own, merge. Studio is the
+    `say` path; the Claude Code path (what onb-4 walks) is each cli line."""
+    implement = next(ch for ch in GUIDE_DOC["chapters"] if ch["id"] == "implement")
+    assert [s["id"] for s in implement["steps"]] == ["own-copy", "copy-workflow", "edit-steps", "run-own", "merge"]
+    copy = STEPS["copy-workflow"]
+    assert copy["done_when"] == {"manual": True} and copy["cli"].startswith("(ask Claude Code) ")
+    for want in ("workflows/solve_case.yaml", "workflows/my_case.yaml", "id my_case", "cc/ branch", "push"):
+        assert want in copy["cli"], want
+    edit = STEPS["edit-steps"]
+    assert edit["done_when"] == {"manual": True} and edit["cli"].startswith("(ask Claude Code) explain")
+    assert "workflows/my_case.yaml" in edit["cli"] and not _tool_call(edit["cli"])   # read-only: no tool, no run
+
+
+def test_run_own_runs_my_case_once_and_merge_is_your_ff_merge():
+    run = STEPS["run-own"]
+    assert run["done_when"] == {"run_succeeded": "my_case"}
+    assert run["show"] == {"target": "workflow.run", "workflow": "my_case"}
+    # A finished run ticks the step: the tutor starts no second run (onb-4's second pass and onb-4-tick hold it to this).
+    assert re.match(r"If a run of my_case already finished, the step is done: tick it, no new run\.", run["cli"])
+    tool, args = _tool_call(run["cli"])
     assert (tool, args["ref"]) == ("workflow_run", "workflow:onboarding/my_case")
-    # Since v0.2.34 the line names no branch: git_ref is the cc/ branch the reader pushed (the live gate pushes
-    # cc/my-first-workflow-<tag>, not the guide's example name), and a finished draft run ticks the step without a new run.
-    assert branch.startswith("cc/") and re.fullmatch(r"<[^>]*\bcc/[^>]*>", args["git_ref"]), args["git_ref"]
-    assert re.match(r"If a run of my_case at a cc/ branch already finished, the step is done: tick it, no new run\.", cli)
+    # The draft run is optional (Studio's Save is live already): git_ref is the cc/ branch you pushed, as a placeholder.
+    assert re.fullmatch(r"<[^>]*\bcc/[^>]*>", args["git_ref"]) and "for a draft run" in run["cli"]
+    merge = STEPS["merge"]
+    assert merge["done_when"] == {"manual": True}
+    assert re.fullmatch(r"git switch main && git merge --ff-only <[^>]*\bcc/[^>]*> && git push", merge["cli"])
