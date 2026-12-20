@@ -172,7 +172,8 @@ def test_own_copy_can_be_done_from_studio():
 
 def test_read_idea_links_to_its_page_and_rings_nothing():
     # Was show.target guide.resume, which is drawn only while the rail is hidden (fixed in the app, e685055).
-    assert STEPS["read-idea"]["show"] == {"page": "start"}   # one Start page since v0.2.29
+    # v0.2.28 keeps one page, Start here, which now carries the idea.
+    assert STEPS["read-idea"]["show"] == {"page": "start"}
 
 
 def test_four_examples_are_four_stage_chains_ending_in_a_measurement():
@@ -188,13 +189,14 @@ def test_four_examples_are_four_stage_chains_ending_in_a_measurement():
 def _tool_call(cli: str):
     """`tool key=value ...` -> (tool, args); None when the line is a git/shell/slash command.
 
-    Only the first call counts: since onboarding v0.2.19 a run step reads "workflow_run ... wait_sec=240, then run_get
-    ref=run:...@latest every few minutes", and that second ref must not replace the first.
+    A run step reads "workflow_run ... wait_sec=240, then run_get ref=run:... every few minutes" (app v0.2.19):
+    the call is the part before ", then"; _follow_up checks the rest.
     Since v0.2.34 draft-run opens with a condition ("If a run ... already finished, ... no new run. Else workflow_run
     ... git_ref=<the cc/ branch you pushed> ..."): the call is the one after "Else", and a <placeholder> is one value."""
     m = re.match(r"If\b.*?\bElse\s+(?=\w)", cli)
     if m:
         cli = cli[m.end():]
+    cli = cli.split(", then ", 1)[0]
     head = cli.split()[0]
     if head not in stub.TOOLS:
         return None
@@ -203,6 +205,35 @@ def _tool_call(cli: str):
     for k, v in re.findall(r'(\w+)=(\{[^}]*\}|"[^"]*"|<[^>]*>|[^\s,]+)', first[len(head):]):
         args[k] = json.loads(v) if v[:1] in '{"' else v
     return head, args
+
+
+def _follow_up(cli: str):
+    """The call after ", then" in a run step's cli line (None when there is none)."""
+    if ", then " not in cli:
+        return None
+    rest = cli.split(", then ", 1)[1]
+    return _tool_call(re.sub(r"\s+every few minutes.*$", "", rest))
+
+
+def test_run_steps_start_with_a_short_wait_then_poll_the_run():
+    """Claude Code drops a tool call silent for 300 s, so a run step waits at most 240 s, then polls run_get."""
+    runs = [sid for sid, st in STEPS.items() if (_tool_call(st["cli"]) or ("",))[0] == "workflow_run"]
+    assert sum(_follow_up(STEPS[sid]["cli"]) is not None for sid in runs) >= 5, "the examples and the draft run poll"
+    for sid in runs:
+        tool, args = _tool_call(STEPS[sid]["cli"])
+        assert int(args.get("wait_sec", 0)) <= 240, sid
+        follow = _follow_up(STEPS[sid]["cli"])
+        if follow is None:  # a short run (Check my setup) ends inside its wait
+            continue
+        assert follow[0] == "run_get", sid
+        if "ref" not in follow[1]:
+            # v0.2.34 (app 37746e2): the draft run is followed by the ref workflow_run returned, not @latest,
+            # which can be another branch's run of the same workflow.
+            assert sid == "draft-run" and "run_get with the run ref it returned" in STEPS[sid]["cli"], sid
+            continue
+        wf = args["ref"].split("/", 1)[1]
+        assert follow[1]["ref"] == f"run:onboarding/{wf}@latest", sid
+        stub.parse_ref(follow[1]["ref"], ("run", "workflow"))
 
 
 @pytest.mark.parametrize("sid", [s for s, st in STEPS.items() if _tool_call(st["cli"])])

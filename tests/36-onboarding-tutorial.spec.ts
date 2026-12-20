@@ -38,6 +38,9 @@ import { gotoRedirect } from "../fixtures/nav";
 
 const ENABLED = process.env.ONB_E2E === "1";
 const LIVE_RUNS = process.env.ONB_LIVE_RUNS === "1";
+// Pressing "Make my own copy" for real makes a fork that outlives the run (and flips is_owner for every later
+// check), so it needs its own flag on top of ONB_LIVE_RUNS.
+const LIVE_FORK = LIVE_RUNS && process.env.ONB_LIVE_FORK === "1";
 const APP = process.env.ONB_APP || "onboarding";
 const GUIDE = "lumid-101";
 const EMAIL = process.env.E2E_ONB_EMAIL || process.env.E2E_CC_EMAIL || "";
@@ -105,7 +108,7 @@ type Run = { run_id: string; workflow_slug: string; app?: string; state: string;
 type Probe = {
 	installed: boolean;
 	appStatus: string;
-	pagesV02: boolean;    // ui/idea.md exists in the installed copy: v0.2 is what's installed
+	pagesV02: boolean;    // ui/start.md renders from the installed copy (v0.2.28 keeps that one page)
 	guideFile: boolean;   // Studio can read guide/lumid-101.yaml from the install (identity #363)
 	progressApi: boolean; // /me/guides (identity #363)
 	stagesApi: boolean;   // engine.stages on the workflow (identity #363)
@@ -118,24 +121,40 @@ type Probe = {
 let session: Awaited<ReturnType<BrowserContext["storageState"]>> | null = null;
 let probe: Probe | null = null;
 
+// lum.id rate-limits a busy account (429) and a rolling service answers 5xx for a moment.
+const TRANSIENT = (status: number) => status === 429 || status === 502 || status === 503 || status === 504;
+
 async function api<T = any>(page: Page, method: "GET" | "PUT", url: string, data?: unknown) {
-	const r = method === "GET" ? await page.request.get(url) : await page.request.put(url, { data });
-	const body = await r.json().catch(() => ({}));
-	return { status: r.status(), body: (body?.data ?? body) as T };
+	for (let attempt = 0; ; attempt++) {
+		const r = method === "GET" ? await page.request.get(url) : await page.request.put(url, { data });
+		if (TRANSIENT(r.status()) && attempt < 4) {
+			const wait = Number(r.headers()["retry-after"]) || 2 ** (attempt + 1);
+			await page.waitForTimeout(Math.min(wait, 30) * 1_000);
+			continue;
+		}
+		const body = await r.json().catch(() => ({}));
+		return { status: r.status(), body: (body?.data ?? body) as T };
+	}
 }
 
 async function readProbe(page: Page): Promise<Probe> {
 	const a = encodeURIComponent(APP);
-	const apps = await api(page, "GET", "/api/v1/me/apps");
+	// The probe decides what is "not deployed yet" (a 404, a missing field) and skips those tests. A rate limit or
+	// an outage is not that: it fails the run instead of turning into dozens of quiet skips (12-20, 31 skipped on 429s).
+	const got: Record<string, number> = {};
+	const read = async (name: string, url: string) => { const r = await api(page, "GET", url); got[name] = r.status; return r; };
+	const apps = await read("apps", "/api/v1/me/apps");
 	const mine = (apps.body?.apps ?? apps.body ?? []).find?.((x: any) => x?.name === APP);
 	const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
-	const runs = await api(page, "GET", `/api/v1/me/runs?limit=500&since=${encodeURIComponent(since)}`);
-	const ui = await api(page, "GET", `/api/v1/me/apps/${a}/ui/idea`);
-	const file = await api(page, "GET", `/api/v1/me/apps/${a}/files?path=${encodeURIComponent(`guide/${GUIDE}.yaml`)}`);
-	const prog = await api(page, "GET", `/api/v1/me/guides/${a}/${GUIDE}`);
-	const wf = await api(page, "GET", `/api/v1/me/workflows/${encodeURIComponent(`${APP}:solve_case`)}`);
-	const exps = await api(page, "GET", `/api/v1/me/apps/${a}/experiments`);
-	const ref = await api(page, "GET", `/api/v1/me/refs/resolve?ref=${encodeURIComponent(`app:${APP}`)}`);
+	const runs = await read("runs", `/api/v1/me/runs?limit=500&since=${encodeURIComponent(since)}`);
+	const ui = await read("ui", `/api/v1/me/apps/${a}/ui/start`);
+	const file = await read("guide file", `/api/v1/me/apps/${a}/files?path=${encodeURIComponent(`guide/${GUIDE}.yaml`)}`);
+	const prog = await read("progress", `/api/v1/me/guides/${a}/${GUIDE}`);
+	const wf = await read("workflow", `/api/v1/me/workflows/${encodeURIComponent(`${APP}:solve_case`)}`);
+	const exps = await read("experiments", `/api/v1/me/apps/${a}/experiments`);
+	const ref = await read("refs", `/api/v1/me/refs/resolve?ref=${encodeURIComponent(`app:${APP}`)}`);
+	const bad = Object.entries(got).filter(([, s]) => TRANSIENT(s) || s >= 500);
+	if (bad.length) throw new Error(`lum.id was not answering while the spec read the account: ${bad.map(([n, s]) => `${n} ${s}`).join(", ")}`);
 	return {
 		installed: !!mine,
 		appStatus: String(mine?.status ?? ""),
@@ -228,10 +247,21 @@ async function showMe(page: Page, s: Show): Promise<{ rang: boolean; onAnchor: b
 	await page.locator("[data-guide-show]").click();
 	const ring = page.locator(`[data-guide-spotlight="${s.target}"] .guide-spot`);
 	const missing = page.locator("[data-guide-missing]");
-	await expect(ring.or(missing).first(), `Show me for ${s.target}${s.workflow ? ` (${s.workflow})` : ""} put up neither a ring nor "not on this page"`).toBeVisible({ timeout: 10_000 });
-	if (!(await ring.isVisible())) return { rang: false, onAnchor: false, onStage: false, onWorkflow: false };
-	await page.waitForTimeout(1_200); // the control scrolls into view smoothly; the ring follows for ~1 s
-	const box = (await ring.boundingBox())!;
+	// The ring can drop out for a moment: a Run button re-renders as its menu button once the workflow's schedule
+	// loads, and the spotlight hides its ring while it finds the new one (lumid-ui REANCHOR_MS, 2.5 s). Reading
+	// the ring once right then would call it "not on this page". Wait for an answer that holds: the note, or a
+	// ring still there after the control has scrolled into view.
+	const seen: { box: { x: number; y: number; width: number; height: number } | null } = { box: null };
+	await expect.poll(async () => {
+		if (await missing.isVisible()) return "missing";
+		if (!(await ring.isVisible())) return "none";
+		await page.waitForTimeout(1_200); // the control scrolls into view smoothly; the ring follows for ~1 s
+		seen.box = await ring.boundingBox().catch(() => null);
+		return seen.box ? "ring" : "none";
+	}, { message: `Show me for ${s.target}${s.workflow ? ` (${s.workflow})` : ""} put up neither a ring nor "not on this page"`, timeout: 12_000, intervals: [250] })
+		.not.toBe("none");
+	const box = seen.box;
+	if (!box) return { rang: false, onAnchor: false, onStage: false, onWorkflow: false };
 	const cx = box.x + box.width / 2;
 	const cy = box.y + box.height / 2;
 	const hit = (sel: string) => page.evaluate(([q, x, y]) => Array.from(document.querySelectorAll(q)).some((el) => {
@@ -312,6 +342,9 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		// The rail stays open across a reload: the active guide is remembered.
 		await page.reload();
 		await expect(page.locator('[data-guide-rail="docked"]')).toBeVisible({ timeout: 25_000 });
+		// On a fresh account the card just installed the app: the probe beforeAll read says it isn't, and every later
+		// test (ticks, Show me, own copy) would judge the page against that. Read it again.
+		if (!probe!.installed) probe = await readProbe(page);
 		await ctx.close();
 	});
 
@@ -395,11 +428,11 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 			? "This account owns its install: Make my own copy is only shown to someone who doesn't"
 			: "Couldn't tell whether this account owns its install (refs/resolve)");
 		const { ctx, page } = await newSession(browser, { guideOpen: true });
-		// Without ONB_LIVE_RUNS nothing may be copied, whatever the page does: the fork call is blocked outright.
+		// Without ONB_LIVE_FORK nothing may be copied, whatever the page does: the fork call is blocked outright.
 		const forkCalls: string[] = [];
 		await page.route("**/api/v1/me/apps/*/fork", (route) => {
 			forkCalls.push(route.request().method());
-			return LIVE_RUNS ? route.continue() : route.abort();
+			return LIVE_FORK ? route.continue() : route.abort();
 		});
 		await gotoRedirect(page, `/studio/apps/${APP}`);
 		await railReady(page);
@@ -433,7 +466,7 @@ test.describe("36 — the onboarding tutorial in Studio", () => {
 		expect(forkCalls).toEqual([]);
 
 		const resolve = () => api(page, "GET", `/api/v1/me/refs/resolve?ref=${encodeURIComponent(`app:${APP}`)}`);
-		if (!LIVE_RUNS) {
+		if (!LIVE_FORK) {
 			await dismiss();
 			expect(forkCalls, "nothing was copied").toEqual([]);
 			expect((await resolve()).body?.is_owner, "still the publisher's copy").toBe(false);
