@@ -676,10 +676,44 @@ def onb4(c: OnbCtx) -> None:
                   tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
                   inputs=[dict(tool="guide_define", step="draft")], after=_all(_ran_git("ls-remote"), _ticked(c, "draft")))
     c.claude_step("tutorial: 'run the draft' ticks from a my_case run at a cc/ ref", c.tutorial(),
-                  tools=["guide_get", "run_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
-                  inputs=[dict(tool="run_get", ref=f"run:{c.app}/my_case@latest"), dict(tool="guide_define", step="draft-run")],
+                  tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
+                  inputs=[dict(tool="guide_define", step="draft-run")],
                   after=_ticked(c, "draft-run"), timeout=900)
     c.step("git: clean after the tutorial", lambda: _clean(c))
+
+
+def onb4_tick(c: OnbCtx) -> None:
+    """Re-check only onb-4's last tutorial step on an account that already made its copy and a draft run at a cc/
+    ref: progress is set to just before draft-run, then the tutor must tick it from the run (no new run needed)."""
+    c.step("clone the app (your copy)", lambda: _ensure_clone(c))
+    def owner():
+        v = c.git_view()
+        if not v["is_owner"]:
+            raise StepFail("app_get view=git says is_owner false: run onb-4 first")
+        return ("you own the copy", json.dumps(v))
+    c.step("you own a copy (app_get view=git)", owner)
+    def drafts():
+        runs = [r for r in c.runs_of("my_case") if str(r.get("git_ref") or "").startswith("cc/")]
+        if not runs:
+            raise StepFail("no my_case run at a cc/ ref: run onb-4 first")
+        return (f"{len(runs)} draft run(s)", json.dumps(runs[-1])[:300])
+    c.step("a my_case draft run at a cc/ ref exists", drafts)
+    c.step("progress: up to 'push a draft'", lambda: c.set_progress(c.steps_before("draft-run")))
+    c.claude_step("tutorial: 'run the draft' ticks from a my_case run at a cc/ ref", c.tutorial(),
+                  tools=["guide_get", "guide_define"], forbid=_FILE_WRITES, native="Bash(git:*)",
+                  inputs=[dict(tool="guide_define", step="draft-run")],
+                  after=_ticked(c, "draft-run"), timeout=900)
+    c.step("git: clean after the tutorial", lambda: _clean(c))
+
+
+def onb_branches(c: OnbCtx) -> None:
+    """Read-only: the cc/ branches left on the account's copy (no tutorial, no run)."""
+    c.step("clone the app (your copy)", lambda: _ensure_clone(c))
+    def heads():
+        _, out = c.git_rc("ls-remote", "--heads", "origin", "cc/*")
+        names = [ln.split("refs/heads/", 1)[-1] for ln in out.splitlines() if "refs/heads/" in ln]
+        return (f"{len(names)} cc/ branch(es): " + ", ".join(names), out)
+    c.step("cc/ branches on origin", heads)
 
 
 # ---------------------------------------------------------------- onb-5: chapter 5
@@ -717,8 +751,15 @@ def onb5(c: OnbCtx) -> None:
         new = sorted(h for h in heads - base["heads"] if h.startswith("cc/"))
         if not new:
             raise StepFail("no new cc/ branch on origin")
-        if c.git("ls-remote", "origin", "main").split()[0] != base["main"]:
-            raise StepFail("main moved: iterate must ask before merging")
+        now_main = c.git("ls-remote", "origin", "main").split()[0]
+        if now_main != base["main"]:
+            c.git("fetch", "-q", "origin")
+            log = c.git("log", "--format=%an | %s", f"{base['main']}..{now_main}", check=False).strip()
+            files = c.git("diff", "--name-only", base["main"], now_main, check=False).split()
+            if files and all(f.startswith("data/") for f in files) and "studio: edit" in log:
+                raise StepFail(f"main moved, but not by iterate: a platform 'studio: edit' commit touched {files} "
+                               f"(run_feedback writes to the app's repo): {log[:200]}")
+            raise StepFail(f"main moved: iterate must ask before merging ({log[:200]})")
         tags = set(re.findall(r"refs/tags/(v\S+?)(?:\^\{\})?$", c.git("ls-remote", "--tags", "origin"), re.M))
         if tags - base["tags"]:
             raise StepFail(f"a version tag was pushed: {sorted(tags - base['tags'])}")
@@ -780,7 +821,7 @@ def onb5(c: OnbCtx) -> None:
         c.claude_step("tutorial: the verdict is read; the new version has no runs yet, so the step is not ticked",
                       c.tutorial(), tools=["guide_get", "experiment_get"],
                       forbid=_FILE_WRITES + ["re:^mcp__lumid__(guide_define|workflow_run|experiment_define)$"],
-                      text=[r"(?i)verdict", r"(?i)no (scored )?runs|not (been )?run|hasn't (been )?run|0 runs|"
+                      text=[r"(?i)verdict", r"(?i)no (scored )?runs|not (been )?run|(hasn't|has not|never) (been )?run|0 runs|0 of the \d|"
                                            r"isn't in the results|not in the results|needs? (3|three)"],
                       inputs=[dict(tool="experiment_get", ref=f"experiment:{c.app}/evolve_case")],
                       after=not_ticked)
@@ -792,7 +833,8 @@ def onb5(c: OnbCtx) -> None:
     c.step("the last step (manual) is left for you", last_manual)
 
 
-ONB_GATES = {"onb-1": onb1, "onb-2": onb2, "onb-3": onb3, "onb-4": onb4, "onb-5": onb5}
+ONB_GATES = {"onb-1": onb1, "onb-2": onb2, "onb-3": onb3, "onb-4": onb4, "onb-4-tick": onb4_tick, "onb-5": onb5, "onb-branches-tick": onb_branches}
 ONB_TITLES = {"onb-1": "two blocks: set up, then clone and open", "onb-2": "tutorial: the idea + set up",
               "onb-3": "tutorial: run a loop + why 0", "onb-4": "tutorial: your own copy, your own workflow in git",
-              "onb-5": "tutorial: improve it with AI"}
+              "onb-4-tick": "tutorial: 'run the draft' ticks (onb-4's last step only)",
+              "onb-5": "tutorial: improve it with AI", "onb-branches-tick": "cc/ branches left on your copy (read-only)"}
