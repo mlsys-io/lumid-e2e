@@ -100,35 +100,38 @@ chapters:
     done_when: {manual: true}
     then: "You should now see the app still in My Apps: it is your copy now, under the same name."
     cli: "app_fork ref=app:onboarding"
-  - id: open-in-claude-code
-    say: "Open this app in Claude Code with the second block, Open this app. It clones the app's git repo and starts Claude."
-    show: {target: claude_code.button}
+  - id: copy-workflow
+    say: "In the graph, press Add a workflow next to Solve a consulting case. Name it My case, pick another case on Inputs, and Save."
+    show: {target: workflow.canvas}
     done_when: {manual: true}
-    then: "You should now be in the app's folder, with Claude Code running."
-    cli: "(run in a terminal) the Open this app block from Studio's Claude Code dialog"
-  - id: draft
-    say: "Ask Claude Code to copy Solve a consulting case to workflows/my_case.yaml, with id my_case. Then push it to a cc/ branch."
-    done_when: {git_pushed: "cc/*"}
-    then: "Files change through git; actions go through Lumid's tools. Claude Code never writes files through Lumid."
-    cli: "git switch -c cc/my-first-workflow && git push -u origin cc/my-first-workflow"
-  - id: draft-run
-    say: "Ask Claude Code to run your workflow at that branch. It is a draft run: your live app does not change."
-    done_when: {draft_run: my_case}
-    then: "You should now see the run marked with its branch."
-    cli: "If a run of my_case at a cc/ branch already finished, the step is done: tick it, no new run. Else workflow_run ref=workflow:onboarding/my_case git_ref=<the cc/ branch you pushed> wait_sec=240, then run_get with the run ref it returned every few minutes until it ends"
+    then: "You should now see My case in the list. Studio saved it as its own file, workflows/my_case.yaml, in your git repo."
+    cli: "(ask Claude Code) copy workflows/solve_case.yaml to workflows/my_case.yaml with id my_case and title My case, change its case input, then commit on a cc/ branch and push it"
+  - id: edit-steps
+    say: "Press the pencil on My case and open Steps: each box is a stage, and clicking one shows what it reads. Try Run later on a box, then Undo."
+    show: {target: workflow.canvas}
+    done_when: {manual: true}
+    then: "Steps run top to bottom; each one reads what the stages above it made."
+    cli: "(ask Claude Code) explain the four stages of workflows/my_case.yaml and what each one reads"
+  - id: run-own
+    say: "Run My case. Your workflow runs and is scored exactly like the examples."
+    show: {target: workflow.run, workflow: my_case}
+    done_when: {run_succeeded: my_case}
+    then: "You should now see its score. Compare it with Solve a consulting case."
+    cli: "If a run of my_case already finished, the step is done: tick it, no new run. Else workflow_run ref=workflow:onboarding/my_case (add git_ref=<the cc/ branch you pushed> for a draft run) wait_sec=240, then run_get with the run ref it returned every few minutes until it ends"
   - id: merge
-    say: "If you like it, merge the branch into main. Your app now runs your version."
+    say: "Saving in Studio already made it live for you. If you used Claude Code on a cc/ branch, merge it into main now."
     done_when: {manual: true}
     then: "main is live for you; a version tag publishes it for others."
-    cli: "git switch main && git merge --ff-only cc/my-first-workflow && git push (use the cc/ branch you pushed)"
+    cli: "git switch main && git merge --ff-only <the cc/ branch you pushed> && git push"
 
 - id: evolve
   title: Improve it with AI
   steps:
   - id: iterate
-    say: "Ask Claude Code for a third version in experiments/evolve_case.yaml: a house style it expects to score higher. It changes the file through git, like any change."
+    say: "Open Experiments, then Does a house style make better consulting answers? Press Add versions and write a house style you expect to score higher."
+    show: {target: experiments.tab}
     done_when: {manual: true}
-    then: "You should now see a third version under Experiments, once it is merged to main."
+    then: "You should now see a third version under that experiment."
     cli: "(ask Claude Code) add a third version to experiments/evolve_case.yaml, then push it on a cc/ branch and merge it"
   - id: run-experiment
     say: "Open Experiments and run evolve_case. Each version runs three times on the same case."

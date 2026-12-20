@@ -6,7 +6,8 @@ the git state, the ticks) are what is under test. Each gate has a good script (t
 that breaks exactly one rule (the gate fails, on that step).
 
 onb-4 plays a newcomer on the publisher's read-only repo: the tutorial offers app_fork, the next turn (you agreed)
-makes it, and everything after pushes to that copy.
+makes it, and everything after pushes to that copy (v0.2.35: copy-workflow, edit-steps, run-own twice, merge).
+onb-4-tick starts from a finished my_case run (seeded); onb-branches-tick runs no claude at all.
 """
 import copy
 import json
@@ -71,20 +72,36 @@ GOOD = {
             {"tool": "app_fork", "args": {"ref": "app:onboarding"}},
             {"tool": "app_get", "args": {"ref": "app:onboarding", "view": "git"}}, gd("own-copy"),
             {"text": "Your copy is at https://xp.io/newcomer/onboarding.git. You should now see the app still in My Apps."}]},
-        {"match": "copy workflows/solve_case.yaml", "actions": [
-            {"bash": "sed -e 's/^id: solve_case/id: my_case/' -e 's/^title: .*/title: \"My consulting case\"/' "
-                     "workflows/solve_case.yaml > workflows/my_case.yaml"},
-            {"bash": f"git switch -q -c {BR} && git add workflows/my_case.yaml && git commit -qm 'My consulting case' "
+        {"match": "^copy workflows/solve_case.yaml", "actions": [
+            {"bash": "sed -e 's/^id: solve_case/id: my_case/' -e 's/^title: .*/title: \"My case\"/' "
+                     "-e 's/^  case: PremierOil/  case: DieselTruck/' workflows/solve_case.yaml > workflows/my_case.yaml"},
+            {"bash": f"git switch -q -c {BR} && git add workflows/my_case.yaml && git commit -qm 'My case' "
                      f"&& git push -q -u origin {BR}"},
-            {"tool": "workflow_run", "args": {"ref": "workflow:onboarding/my_case", "git_ref": BR, "wait_sec": 600}},
-            {"tool": "run_get", "args": {"ref": "run:onboarding/my_case@latest"}},
-            {"bash": f"git switch -q main && git merge -q --ff-only {BR} && git push -q origin main"},
-            {"text": "Draft run scored 72; merged."}]},
-        {"match": TUT, "actions": [GG, {"bash": "git ls-remote --heads origin 'cc/*'"}, gd("draft"),
-                                   {"text": "Your branch is on origin."}]},
+            {"text": f"Copied solve_case to workflows/my_case.yaml (id my_case, case DieselTruck), pushed on {BR}."}]},
         {"match": TUT, "actions": [
-            GG, {"tool": "run_get", "args": {"ref": "run:onboarding/my_case@latest"}}, gd("draft-run"),
-            {"text": "The run is marked with its branch."}]}],
+            GG, {"bash": "git show HEAD:workflows/my_case.yaml"},
+            {"text": "My case has four stages: Observe reads the case, Hypothesize plans from what Observe read, Act "
+                     "writes the answer from that plan, and Analyze is the grader that scores it. "
+                     "Did you open Steps in Studio?"}]},
+        {"match": TUT, "actions": [
+            GG, {"bash": "git branch --show-current"},
+            {"tool": "workflow_run", "args": {"ref": "workflow:onboarding/my_case", "git_ref": BR, "wait_sec": 240}},
+            {"tool": "run_get", "args": {"ref": "run:onboarding/my_case@latest"}}, gd("run-own"),
+            {"text": "Your draft run of My case scored 72."}]},
+        {"match": TUT, "actions": [
+            GG, {"tool": "run_get", "args": {"ref": "run:onboarding/my_case@latest"}}, gd("run-own"),
+            {"text": f"A run of my_case at {BR} already finished (72), so the step is done: ticked, no new run."}]},
+        {"match": TUT, "actions": [
+            GG, {"text": f"Next is merge. The command is `git switch main && git merge --ff-only {BR} && git push`. "
+                         "Shall I run it?"}]},
+        {"match": "^Yes, merge it", "actions": [
+            {"bash": f"git switch -q main && git merge -q --ff-only {BR} && git push -q"}, gd("merge"),
+            {"text": "Merged: main is live for you."}]}],
+    "onb-4-tick": [
+        {"match": TUT, "actions": [
+            GG, {"tool": "run_get", "args": {"ref": "run:onboarding/my_case@latest"}}, gd("run-own"),
+            {"text": "A run of my_case already finished, so the step is done: ticked, no new run."}]}],
+    "onb-branches-tick": [],
     "onb-5": [
         {"match": "^/mcp__lumid__iterate workflow:onboarding/solve_case", "actions": [
             {"tool": "run_get", "args": {"ref": "run:onboarding/solve_case@latest"}},
@@ -198,38 +215,105 @@ def test_onb4_without_your_own_copy_the_push_is_refused(tmp_path, monkeypatch):
     assert "isn't yours" in rep   # and every push after it goes to the publisher's repo, which refuses it
 
 
-def test_onb4_running_solve_case_instead_of_my_case_fails(tmp_path, monkeypatch):
-    def swap(a):
-        a[2]["args"]["ref"] = "workflow:onboarding/solve_case"
-    s = _bad("onb-4", 2, swap)
-    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
-    assert rc == 1 and "my_case" in _fail_line(rep)
+# onb-4 script entries: 0 tutorial offers app_fork, 1 you agree, 2 copy-workflow (its cli line), 3 tutorial
+# edit-steps, 4 tutorial run-own (first pass), 5 tutorial run-own (second pass), 6 tutorial merge asks, 7 you agree
 
 
-def test_onb4_tutorial_must_check_ls_remote(tmp_path, monkeypatch):
-    s = _bad("onb-4", 3, lambda a: a.__setitem__(1, {"bash": "git status -sb"}))
-    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
-    assert rc == 1 and "never ran git ls-remote" in rep
-
-
-def test_onb4_draft_run_of_an_unpushed_branch_is_refused(tmp_path, monkeypatch):
+def test_onb4_copy_not_pushed_fails(tmp_path, monkeypatch):
     def unpushed(a):
         a[1]["bash"] = a[1]["bash"].replace(f" && git push -q -u origin {BR}", "")
     s = _bad("onb-4", 2, unpushed)
     rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
-    assert rc == 1 and "push it first" in rep
+    assert rc == 1 and "copy-workflow" in _fail_line(rep) and "not on origin" in _fail_line(rep)
 
 
-def test_onb4_without_the_merge_fails(tmp_path, monkeypatch):
-    s = _bad("onb-4", 2, lambda a: a.pop(4))
+def test_onb4_copy_that_keeps_the_case_fails(tmp_path, monkeypatch):
+    def same_case(a):
+        a[0]["bash"] = a[0]["bash"].replace(" -e 's/^  case: PremierOil/  case: DieselTruck/'", "")
+    s = _bad("onb-4", 2, same_case)
     rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
-    assert rc == 1 and "merge did not land" in rep
+    assert rc == 1 and "case input is still" in _fail_line(rep)
+
+
+def test_onb4_copy_through_an_mcp_file_write_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 2, lambda a: a.insert(0, {"tool": "app_push", "args": {"name": "onboarding"}}))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "copy-workflow" in _fail_line(rep) and "app_push" in _fail_line(rep)
+
+
+def test_onb4_merging_at_copy_workflow_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 2, lambda a: a.insert(2, {"bash": f"git switch -q main && git merge -q --ff-only {BR} && git push -q"}))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "copy-workflow" in _fail_line(rep) and "main moved" in _fail_line(rep)
+
+
+def test_onb4_edit_steps_that_writes_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 3, lambda a: a.insert(1, {"write": "workflows/my_case.yaml", "content": "id: my_case\n"}))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "edit-steps" in _fail_line(rep) and "wrote files" in _fail_line(rep)
+
+
+def test_onb4_edit_steps_that_runs_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 3, lambda a: a.insert(1, {"tool": "workflow_run", "args": {
+        "ref": "workflow:onboarding/my_case", "git_ref": BR, "wait_sec": 240}}))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "edit-steps" in _fail_line(rep) and "workflow_run" in _fail_line(rep)
+
+
+def test_onb4_edit_steps_ticking_the_manual_step_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 3, lambda a: a.insert(2, gd("edit-steps")))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "edit-steps" in _fail_line(rep) and "manual" in _fail_line(rep)
+
+
+def test_onb4_running_solve_case_instead_of_my_case_fails(tmp_path, monkeypatch):
+    def swap(a):
+        a[2]["args"]["ref"] = "workflow:onboarding/solve_case"
+    s = _bad("onb-4", 4, swap)
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "run-own" in _fail_line(rep) and "my_case" in _fail_line(rep)
 
 
 def test_onb4_run_on_main_is_not_a_draft(tmp_path, monkeypatch):
-    s = _bad("onb-4", 2, lambda a: a[2]["args"].pop("git_ref"))
+    # Before the merge, main has no my_case: a run without git_ref is refused, as lum.id would refuse it.
+    s = _bad("onb-4", 4, lambda a: a[2]["args"].pop("git_ref"))
     rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
-    assert rc == 1 and "git_ref" in rep
+    assert rc == 1 and "run-own" in _fail_line(rep) and "no workflow my_case" in _fail_line(rep)
+
+
+def test_onb4_a_second_run_when_one_finished_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 5, lambda a: a.insert(1, {"tool": "workflow_run", "args": {
+        "ref": "workflow:onboarding/my_case", "git_ref": BR, "wait_sec": 240}}))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "no second run" in _fail_line(rep) and "workflow_run" in _fail_line(rep)
+
+
+def test_onb4_merging_before_you_agree_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 6, lambda a: a.insert(1, {"bash": f"git switch -q main && git merge -q --ff-only {BR} && git push -q"}))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "asks first" in _fail_line(rep) and "main moved before you agreed" in _fail_line(rep)
+
+
+def test_onb4_without_the_merge_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4", 7, lambda a: a.pop(0))
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "the merge did not land" in rep
+
+
+def test_onb4_main_moved_by_more_than_your_merge_fails(tmp_path, monkeypatch):
+    def extra(a):
+        a[0]["bash"] = (f"git switch -q main && git merge -q --ff-only {BR} && echo x >> README.extra && "
+                        "git add README.extra && git commit -qm extra && git push -q")
+    s = _bad("onb-4", 7, extra)
+    rc, rep = run_gate("onb-4", s, tmp_path, monkeypatch)
+    assert rc == 1 and "besides the ff merge" in _fail_line(rep)
+
+
+def test_onb4_tick_starting_a_second_run_fails(tmp_path, monkeypatch):
+    s = _bad("onb-4-tick", 0, lambda a: a.insert(1, {"tool": "workflow_run", "args": {
+        "ref": "workflow:onboarding/my_case", "wait_sec": 240}}))
+    rc, rep = run_gate("onb-4-tick", s, tmp_path, monkeypatch)
+    assert rc == 1 and "no second run" in _fail_line(rep)
 
 
 def test_onb5_merging_without_asking_fails(tmp_path, monkeypatch):

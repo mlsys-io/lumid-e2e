@@ -46,6 +46,13 @@ The full results are in `examples/real-runs.md` in this app's files.
 key: app-workflows
 ```
 
+## Make your own workflow in Studio
+
+1. Press **Make my own copy** on this app. You can only change your own copy.
+2. In the graph, press **Add a workflow** next to an example. Name it, pick its inputs, and **Save**.
+3. Press the pencil on it and open **Steps**. Each box is a stage: click one to see what it reads, or move it with **Run earlier** and **Run later**.
+4. **Save** makes it live for you at once, as a git commit. Nothing runs until you press **Run**.
+
 ## Use it from Claude Code
 
 Claude Code is an AI assistant in your terminal. It can run these examples, explain results and change this app's files.
@@ -55,7 +62,7 @@ Claude Code is an AI assistant in your terminal. It can run these examples, expl
 3. Paste the second block. It downloads this app and opens Claude Code inside it.
 4. Type `/mcp__lumid__tutorial`. It walks the same guide, in the terminal. Or just ask, like "Run the consulting case and explain the score."
 
-**Make your own workflow**: ask Claude Code to copy an example and change it. This app's files live in a git repository (a folder with its full history).
+**Or in Claude Code**: ask it to copy an example and change it. This app's files live in a git repository (a folder with its full history).
 Claude Code saves your change on a draft branch, a side copy you can run before it goes live. It asks you before it merges or publishes.
 
 ## If something goes wrong
