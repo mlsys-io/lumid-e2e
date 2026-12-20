@@ -5,9 +5,9 @@
 name: onboarding
 kind: agent
 fork_of: null
-version: "0.2.29"
-title: "Learn Lumid: your first AI scientist"
-display_name: "Learn Lumid: your first AI scientist"
+version: "0.2.34"
+title: "Learn Lumid: your first AI research"
+display_name: "Learn Lumid: your first AI research"
 summary: "A guided tour for newcomers. Run four research loops (a consulting case, faster code, a trading signal
   from tweets, a chemistry puzzle), see each one scored by a separate grader, then build and improve your own
   with Claude Code. No keys to set up."
@@ -114,7 +114,7 @@ modules:
   share: you
 
 # Easiest first: the order Studio lists them in.
-workflow_order: [check_setup, solve_case, speed_up_polar, tweet_signal, reaction_mechanism, bring_your_task]
+workflow_order: [check_setup, solve_case, tweet_signal, speed_up_polar, reaction_mechanism, bring_your_task]
 
 pages:
 - id: start

@@ -1,9 +1,9 @@
 # yaml-language-server: $schema=https://xp.io/schemas/app.v2.json
 id: bring_your_task
-title: "5. Check a task of your own"
+title: "Check a task of your own"
 about: Paste a task spec (JSON, the shape of commands/tasks/polar_express/spec.json) and get it checked in plain
   words. Chapter 3 of the guide shows the other way in, copying an example in Claude Code.
-run: manual
+helper: true  # not part of the guide; kept for authors, off the workflow lists
 inputs: {spec_json: ''}
 steps: {python: bring_your_task}
 feedback:

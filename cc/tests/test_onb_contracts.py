@@ -162,13 +162,18 @@ def _tool_call(cli: str):
     """`tool key=value ...` -> (tool, args); None when the line is a git/shell/slash command.
 
     Only the first call counts: since onboarding v0.2.19 a run step reads "workflow_run ... wait_sec=240, then run_get
-    ref=run:...@latest every few minutes", and that second ref must not replace the first."""
+    ref=run:...@latest every few minutes", and that second ref must not replace the first.
+    Since v0.2.34 draft-run opens with a condition ("If a run ... already finished, ... no new run. Else workflow_run
+    ... git_ref=<the cc/ branch you pushed> ..."): the call is the one after "Else", and a <placeholder> is one value."""
+    m = re.match(r"If\b.*?\bElse\s+(?=\w)", cli)
+    if m:
+        cli = cli[m.end():]
     head = cli.split()[0]
     if head not in stub.TOOLS:
         return None
     first = re.split(r",\s*then\b", cli, maxsplit=1)[0]
     args = {}
-    for k, v in re.findall(r'(\w+)=(\{[^}]*\}|"[^"]*"|[^\s,]+)', first[len(head):]):
+    for k, v in re.findall(r'(\w+)=(\{[^}]*\}|"[^"]*"|<[^>]*>|[^\s,]+)', first[len(head):]):
         args[k] = json.loads(v) if v[:1] in '{"' else v
     return head, args
 
@@ -235,5 +240,10 @@ def test_draft_step_names_a_cc_branch_and_draft_run_runs_my_case_at_it():
     assert "workflows/my_case.yaml" in STEPS["draft"]["say"] and "id my_case" in STEPS["draft"]["say"]
     branch = re.search(r"git switch -c (\S+)", STEPS["draft"]["cli"]).group(1)
     assert STEPS["draft-run"]["done_when"] == {"draft_run": "my_case"}
-    tool, args = _tool_call(STEPS["draft-run"]["cli"])
-    assert (tool, args["ref"], args["git_ref"]) == ("workflow_run", "workflow:onboarding/my_case", branch)
+    cli = STEPS["draft-run"]["cli"]
+    tool, args = _tool_call(cli)
+    assert (tool, args["ref"]) == ("workflow_run", "workflow:onboarding/my_case")
+    # Since v0.2.34 the line names no branch: git_ref is the cc/ branch the reader pushed (the live gate pushes
+    # cc/my-first-workflow-<tag>, not the guide's example name), and a finished draft run ticks the step without a new run.
+    assert branch.startswith("cc/") and re.fullmatch(r"<[^>]*\bcc/[^>]*>", args["git_ref"]), args["git_ref"]
+    assert re.match(r"If a run of my_case at a cc/ branch already finished, the step is done: tick it, no new run\.", cli)

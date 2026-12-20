@@ -1,9 +1,9 @@
-# Your first AI scientist
+# Learn Lumid: your first AI research
 
 Run four small research loops, see how each is scored, then build and improve your own.
-You need only your lum.id sign-in. lum.id lends each run its computers and its model.
+You need only your lum.id sign-in. lum.id (this site) lends each run its computers and its AI model.
 
-**Press "Start the guide"** at the top right. It walks you through every step and ticks each one off.
+**Press "Start the guide"** at the top right (on a small screen, the round compass button). It walks you through every step and ticks each one off.
 
 ## The idea
 
@@ -12,9 +12,14 @@ Every example is the same loop of four boxes:
 1. **Observe**: gather what is known.
 2. **Hypothesize**: decide what to try.
 3. **Act**: do it, on a computer lum.id lends the run.
-4. **Analyze**: a separate grader scores it. The agent cannot see or change the grader.
+4. **Analyze**: a separate grader (a program that marks the work) scores it. The agent cannot see or change the grader, so it cannot mark its own work.
 
-To improve a loop, you run two versions side by side. This is an **experiment**, and it ends in a verdict.
+The words you will meet:
+
+- An **app** is a set of loops. This tutorial is one app.
+- A **workflow** is one loop, like "Solve a consulting case".
+- A **run** is one time a workflow ran, with its result and score.
+- An **experiment** runs two versions of a workflow side by side. Its **verdict** says which scored higher, and whether the gap is bigger than chance.
 
 ## First: check your setup
 
@@ -31,7 +36,7 @@ loop: check_setup
 |---|---|---|
 | Solve a consulting case | about 2 min | 75 of 100: two of four key points, and the right final figure |
 | Turn tweets into a trading signal (GPU) | about 5 min | lost $22.25 on a Bitcoin market, $5.21 worse than ignoring the tweets |
-| Make code faster | 15 to 30 min | 6.58, the same as the starter code; the best known answer scores 26.41 |
+| Make code faster | 15 to 30 min | a speed score of 6.58 (higher is better), the same as the starter code; the best known answer scores 26.41 |
 | Find a reaction mechanism (GPU) | 15 to 30 min | 56.3 of 100: the right slowest step, but the energy barriers were off |
 
 These runs used the free model, in December 2026. Yours will differ a little each time.
@@ -40,6 +45,18 @@ The full results are in `examples/real-runs.md` in this app's files.
 ```lumid:native
 key: app-workflows
 ```
+
+## Use it from Claude Code
+
+Claude Code is an AI assistant in your terminal. It can run these examples, explain results and change this app's files.
+
+1. Install Claude Code from claude.com/claude-code and sign in. It needs its own Claude account; lum.id does not cover it.
+2. Press the **Claude Code** button at the top. It shows two blocks of commands. Paste the first into a terminal, once per computer.
+3. Paste the second block. It downloads this app and opens Claude Code inside it.
+4. Type `/mcp__lumid__tutorial`. It walks the same guide, in the terminal. Or just ask, like "Run the consulting case and explain the score."
+
+**Make your own workflow**: ask Claude Code to copy an example and change it. This app's files live in a git repository (a folder with its full history).
+Claude Code saves your change on a draft branch, a side copy you can run before it goes live. It asks you before it merges or publishes.
 
 ## If something goes wrong
 

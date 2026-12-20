@@ -2,7 +2,7 @@
 # Rules: at most two sentences per `say`; `then` says what you should now see; `show.target` is a Studio anchor;
 # `done_when` ticks the step from live state; `cli` is the same step in Claude Code.
 id: lumid-101
-title: Your first AI scientist
+title: "Learn Lumid: your first AI research"
 about: Learn Lumid in about an hour. Run four research loops, then build and improve your own.
 chapters:
 
@@ -34,7 +34,7 @@ chapters:
     then: "You should now see four ticks. If one is a cross, it says what to fix."
     cli: "workflow_run ref=workflow:onboarding/check_setup wait_sec=120"
   - id: claude-code-machine
-    say: "Open Claude Code and copy the first block, Set up this computer. You do it once per computer."
+    say: "First install Claude Code from claude.com/claude-code and sign in; it needs its own Claude account. Then press the Claude Code button and paste the first block into a terminal, once per computer."
     show: {target: claude_code.button}
     done_when: {cc_token_exists: true}
     then: "You should now have a Claude Code token. In a terminal, `claude mcp list` shows lumid."
@@ -62,13 +62,6 @@ chapters:
     done_when: {run_scored: solve_case}
     then: "You should now see how many keypoints the answer covered. Their words stay with the grader, so no AI can copy them."
     cli: "run_get ref=workflow:onboarding/solve_case"
-  - id: run-polar
-    say: "Run Make code faster. An agent edits real code in a sandbox and scores each version as it goes."
-    show: {target: workflow.run, workflow: speed_up_polar}
-    do: {run: speed_up_polar, inputs: {effort: quick}}
-    done_when: {run_succeeded: speed_up_polar}
-    then: "A score of 0 is a real result here. The why says what went wrong."
-    cli: "workflow_run ref=workflow:onboarding/speed_up_polar args={\"effort\":\"quick\"} wait_sec=240, then run_get ref=run:onboarding/speed_up_polar@latest every few minutes until it ends"
   - id: run-tweets
     say: "Run Turn tweets into a trading signal. It reads live data, scores tweets on a GPU, and another app backtests the trade."
     show: {target: workflow.run, workflow: tweet_signal}
@@ -82,6 +75,13 @@ chapters:
     done_when: {manual: true}
     then: "You should now see grade_case and the backtester."
     cli: "measure_instruments"
+  - id: run-polar
+    say: "Run Make code faster. An agent edits real code in a sandbox and scores each version as it goes."
+    show: {target: workflow.run, workflow: speed_up_polar}
+    do: {run: speed_up_polar, inputs: {effort: quick}}
+    done_when: {run_succeeded: speed_up_polar}
+    then: "A score of 0 is a real result here. The why says what went wrong."
+    cli: "workflow_run ref=workflow:onboarding/speed_up_polar args={\"effort\":\"quick\"} wait_sec=240, then run_get ref=run:onboarding/speed_up_polar@latest every few minutes until it ends"
   - id: run-chem
     say: "Optional, harder: run Find a reaction mechanism. An AI chemist drives a simulator on a GPU."
     show: {target: workflow.run, workflow: reaction_mechanism}
@@ -115,12 +115,12 @@ chapters:
     say: "Ask Claude Code to run your workflow at that branch. It is a draft run: your live app does not change."
     done_when: {draft_run: my_case}
     then: "You should now see the run marked with its branch."
-    cli: "workflow_run ref=workflow:onboarding/my_case git_ref=cc/my-first-workflow wait_sec=240, then run_get ref=run:onboarding/my_case@latest every few minutes until it ends"
+    cli: "If a run of my_case at a cc/ branch already finished, the step is done: tick it, no new run. Else workflow_run ref=workflow:onboarding/my_case git_ref=<the cc/ branch you pushed> wait_sec=240, then run_get with the run ref it returned every few minutes until it ends"
   - id: merge
     say: "If you like it, merge the branch into main. Your app now runs your version."
     done_when: {manual: true}
     then: "main is live for you; a version tag publishes it for others."
-    cli: "git switch main && git merge --ff-only cc/my-first-workflow && git push"
+    cli: "git switch main && git merge --ff-only cc/my-first-workflow && git push (use the cc/ branch you pushed)"
 
 - id: evolve
   title: Improve it with AI
