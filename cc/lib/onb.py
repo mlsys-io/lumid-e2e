@@ -18,7 +18,8 @@ through the redactor.
 fixtures/onboarding-app/: onb-4 starts as a newcomer on the publisher's read-only repo, the other gates as the
 owner of their own copy. The `claude` binary is real unless CC_CLAUDE_BIN points elsewhere (the unit tests use
 cc/tests/fake_claude.py, a scripted stand-in).
---live: lum.id/mcp + xp.io as the e2e account (never admin). Needs ~/.lumid/e2e-cc.pat (0600). It starts real runs.
+--live: lum.id/mcp + xp.io as the e2e account. Never admin@lum.id; another admin only in an operator-approved admin
+pass that names it (CC_ONB_ALLOW_ADMIN=<email>). Needs ~/.lumid/e2e-cc.pat (0600). It starts real runs.
 If the account doesn't own its onboarding install, onb-4 makes its own copy with app_fork (a repo in that account)
 and onb-5 needs that copy first. CC_ONB_OWNER, when set, must be the owner refs/resolve answers.
 Live runs cost a sandbox each, on an account others may share:
@@ -219,8 +220,14 @@ class OnbCtx(Ctx):
         self.ident_url = os.environ.get("CC_BASE_URL", "https://lum.id")
         me = self._api("GET", "/api/v1/user")
         role, email = str(me.get("role", "")), str(me.get("email", "")).lower()
-        if role in ("admin", "super_admin") or email == "admin@lum.id":
-            raise SystemExit("the onb gates run as the e2e test account, never an admin account")
+        if email == "admin@lum.id":
+            raise SystemExit("the onb gates never run as admin@lum.id")
+        allow = os.environ.get("CC_ONB_ALLOW_ADMIN", "").strip().lower()
+        if role in ("admin", "super_admin") and not (allow and allow == email):
+            # An admin pass is a separate, operator-approved run that names its account (CC_ONB_ALLOW_ADMIN=<email>).
+            raise SystemExit("the onb gates run as the e2e test account, not an admin account "
+                             "(an approved admin pass sets CC_ONB_ALLOW_ADMIN to that account's email)")
+        self.role = role
         want = os.environ.get("CC_ONB_EXPECT_EMAIL", "").lower()
         if want and email != want:
             raise SystemExit("the PAT is not the expected e2e account (CC_ONB_EXPECT_EMAIL)")

@@ -15,14 +15,15 @@ Lumid lends the computers, the models and the data. Each run shows what it cost.
 | **Analyze** | score it, apart from the agent that did the work | a grader scores the answer against the answer key |
 
 A **sandbox** is a short-lived computer Lumid lends a run. It is ended when the run ends.
-The **grader** is a measurement service: grader and measurement are two names for one thing.
+The **grader** scores the work. Lumid calls a grader a measurement, because it measures how good the work is.
 It runs apart from the agent, so the agent cannot mark its own work.
 
 ## You improve a loop with experiments
 
 A **version** is one way of running a workflow: another prompt, model or rule.
 An **experiment** runs versions side by side and ends in a **verdict**.
-The verdict says which version scored higher, and whether the gap is bigger than chance.
+The verdict says which version scored higher, and whether the gap is bigger than the run-to-run noise
+(the same version scores a little differently each time, so a small gap may be luck).
 AI can draft the next version for you; the experiment decides whether it is better.
 You read verdicts on Studio's **Experiments** page.
 
