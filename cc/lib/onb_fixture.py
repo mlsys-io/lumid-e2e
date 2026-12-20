@@ -34,11 +34,6 @@ FILES = [
     "experiments/evolve_case.yaml",
     "experiments/evolve_signal.yaml",
     "ui/start.md",
-    "ui/idea.md",
-    "ui/platform.md",
-    "ui/storage.md",
-    "ui/glossary.md",
-    "ui/troubleshooting.md",
 ]
 # The four examples, easiest first: each is a chain observe -> hypothesize -> act -> analyze (a measurement).
 EXAMPLES = ["solve_case", "speed_up_polar", "tweet_signal", "reaction_mechanism"]

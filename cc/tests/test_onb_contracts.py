@@ -145,7 +145,7 @@ def test_own_copy_can_be_done_from_studio():
 
 def test_read_idea_links_to_its_page_and_rings_nothing():
     # Was show.target guide.resume, which is drawn only while the rail is hidden (fixed in the app, e685055).
-    assert STEPS["read-idea"]["show"] == {"page": "idea"}
+    assert STEPS["read-idea"]["show"] == {"page": "start"}   # one Start page since v0.2.29
 
 
 def test_four_examples_are_four_stage_chains_ending_in_a_measurement():

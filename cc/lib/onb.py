@@ -546,7 +546,14 @@ def _cites_stage_output(s: sj.Stream) -> None:
 # ---------------------------------------------------------------- onb-4: chapter 4 in git
 def _now_owner(c: OnbCtx):
     def check(_s: sj.Stream | None = None):
+        # app_fork answers "installing": the fork's install intent lands a little later, so give it
+        # up to ~90 s live before calling the copy missing.
         v = c.git_view()
+        for _ in range(9 if c.mode == "live" and not v["is_owner"] else 0):
+            time.sleep(10)
+            v = c.git_view()
+            if v["is_owner"]:
+                break
         if not v["is_owner"]:
             raise StepFail("app_get view=git still says is_owner false: no copy of your own")
         if v["clone_url"] == c.clone_url:
@@ -589,6 +596,9 @@ def _own_copy(c: OnbCtx) -> None:
 
     def repoint():
         v = c.git_view()
+        if not v["is_owner"] or v["clone_url"] == c.clone_url:
+            raise StepFail("app_get view=git still gives the publisher's repo (is_owner false): "
+                           "origin stays where it is, there is no copy to point at")
         c.git("remote", "set-url", "origin", v["clone_url"])
         c.git("fetch", "-q", "origin")
         if c.git("branch", "--show-current").strip() != "main":

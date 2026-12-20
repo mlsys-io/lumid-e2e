@@ -74,7 +74,7 @@ def test_guide_get_shape_and_ticks(rpc):
     ("guide_define", {**A, "step": "no-such-step"}, "no step 'no-such-step'"),
     ("guide_get", {"app": "Onboarding", "guide": "lumid-101"}, "lowercase id"),
     ("guide_get", {"app": "other", "guide": "lumid-101"}, "is it installed"),
-    ("agent_get", {"ref": "app:onboarding", "path": "ui/idea.md"}, "unexpected argument"),
+    ("agent_get", {"ref": "app:onboarding", "path": "ui/start.md"}, "unexpected argument"),
     ("workflow_run", {"ref": "workflow:onboarding/solve_case", "inputs": {"effort": "quick"}}, "unexpected argument"),
     ("workflow_run", {"ref": "workflow:onboarding/nope"}, "not found"),
 ])
