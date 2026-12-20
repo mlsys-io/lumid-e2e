@@ -73,14 +73,26 @@ const mainText = async (page) =>
 // every 250 ms and return as soon as it is non-trivial, not "Loading…", and
 // unchanged for eight polls (2 s) in a row. `capMs` is the old fixed wait, kept as the
 // ceiling so a slow page costs what it always did and a fast one costs ~2 s.
-const settle = async (page, capMs) => {
+//
+// "Stable" is not "done". An app guide (/studio/docs/lqt-strategies, lqt-signals)
+// first shows a one-line "This guide is part of the Quant Research app" banner over
+// an aria-busy skeleton while it asks whether the reader has the app, then either
+// loads the guide or redirects into the app. That banner sat still for 2 s often
+// enough that settle returned on it and the content checks read 0-159 chars
+// (red on dev and every PR from 2026-12-19). So a page with an aria-busy element in
+// <main> has not settled, and a caller can name what it is waiting for (`want`).
+const settle = async (page, capMs, want) => {
   const t0 = Date.now();
   let last = -1, same = 0;
   while (Date.now() - t0 < capMs) {
     await page.waitForTimeout(250);
     // evaluate, not locator().innerText(): that auto-waits up to 30 s for <main> to exist.
-    const t = (await page.evaluate(() => (document.querySelector("main") || {}).innerText || "").catch(() => "")) || "";
-    const ok = t.trim().length > 40 && !/\bLoading\b/i.test(t.slice(0, 400));
+    const [t, busy] = (await page.evaluate(() => {
+      const m = document.querySelector("main");
+      return [(m || {}).innerText || "", !!(m && m.querySelector("[aria-busy='true']"))];
+    }).catch(() => ["", false])) || ["", false];
+    const ok = t.trim().length > 40 && !busy && !/\bLoading\b/i.test(t.slice(0, 400))
+      && (!want || want(t));
     same = ok && t.length === last ? same + 1 : 0;
     last = t.length;
     if (same >= 8 && Date.now() - t0 >= 2500) return;
@@ -171,7 +183,8 @@ for (const { slug } of VISIBLE) {
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e).slice(0, 120)));
   await page.goto(`https://lum.id/studio/docs/${slug}`, { waitUntil: "load", timeout: 60000 });
-  await settle(page, 3500);
+  // Wait for the content itself: an app guide may redirect into the app first.
+  await settle(page, 12000, (t) => t.length > 500);
   const txt = await mainText(page);
   check(`doc ${slug}: renders real content`,
     txt.length > 500 && !NOT_A_DOC.test(txt) && !BOOM.test(txt),
@@ -205,7 +218,7 @@ note("PLAIN USER — retired slugs still resolve (links in the wild)");
 for (const slug of ALIASES) {
   const page = await ctx.newPage();
   await page.goto(`https://lum.id/studio/docs/${slug}`, { waitUntil: "load", timeout: 60000 });
-  await settle(page, 3000);
+  await settle(page, 8000, (t) => t.length > 500 || (APP_DOCS.includes(slug) && t.length > 100));
   const txt = await mainText(page);
   check(`alias ${slug}: still resolves`,
     (txt.length > 500 || (APP_DOCS.includes(slug) && txt.length > 100)) && !NOT_A_DOC.test(txt),
@@ -242,7 +255,7 @@ for (const href of LINKS) {
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e).slice(0, 100)));
   await page.goto(`https://lum.id${href}`, { waitUntil: "load", timeout: 60000 });
-  await settle(page, 3500);
+  await settle(page, 10000);
   const txt = await mainText(page);
   const dead = NOT_A_DOC.test(txt) || BOOM.test(txt) || txt.trim().length < 40;
   check(`link ${href}: lands on something real`, !dead,
