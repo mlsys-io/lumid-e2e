@@ -5,6 +5,7 @@ A known mismatch is a strict xfail naming it: when it is fixed the test XPASSes,
 (The guide/MCP ones found in the first review are fixed: app guide e685055, LumidOS #269 f2239fc.)
 Drift tests compare with local checkouts and skip when they are absent:
   CC_ONB_APP_SRC   the onboarding app checkout          (default /proj/onboarding-work/app-repo)
+  CC_ONB_APP_REF   the app version the fixture follows   (default: its newest v* tag)
   CC_UI_ROOT       lumid-auth-ui at #698 (onb/ui)        (default /proj/lumid_ui-wt-onb-ui)
   CC_LUMIDOS_ROOT  LumidOS at #269 (onb/os-mcp)          (default /proj/lumidos-wt-onb-mcp)
 """
@@ -13,6 +14,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -47,11 +49,36 @@ need_yaml = pytest.mark.skipif(yaml is None, reason="PyYAML not installed")
 
 # ── the copies this repo keeps ────────────────────────────────────────────────
 
-@pytest.mark.skipif(not (APP_SRC / "guide").is_dir(), reason="no onboarding app checkout (CC_ONB_APP_SRC)")
+def _app_ref() -> str:
+    """The app version the fixture follows: CC_ONB_APP_REF, else the newest v* tag of the checkout (what is
+    published), else its HEAD. Not the working tree: the app's author commits ahead of a release, and an unreleased
+    commit is not what users get (v0.2.34-1-g3a74ab0 broke the copy test while v0.2.34 was the live app)."""
+    if os.environ.get("CC_ONB_APP_REF"):
+        return os.environ["CC_ONB_APP_REF"]
+    tags = subprocess.run(["git", "-C", str(APP_SRC), "tag", "-l", "v*", "--sort=-v:refname"],
+                          capture_output=True, text=True).stdout.split()
+    return tags[0] if tags else "HEAD"
+
+
+def _app_file(ref: str, rel: str) -> bytes:
+    return subprocess.run(["git", "-C", str(APP_SRC), "show", f"{ref}:{rel}"], capture_output=True, check=True).stdout
+
+
+@pytest.mark.skipif(not (APP_SRC / ".git").exists(), reason="no onboarding app checkout (CC_ONB_APP_SRC)")
 @pytest.mark.parametrize("rel", FILES)
 def test_fixture_matches_the_app(rel):
-    assert (FIXTURE / rel).read_bytes() == (APP_SRC / rel).read_bytes(), \
-        f"{rel} drifted: python3 -m cc.lib.onb_fixture {APP_SRC}"
+    ref = _app_ref()
+    assert (FIXTURE / rel).read_bytes() == _app_file(ref, rel), \
+        f"{rel} drifted from the app at {ref}: python3 -m cc.lib.onb_fixture {APP_SRC} {ref}"
+
+
+@pytest.mark.skipif(not (APP_SRC / ".git").exists(), reason="no onboarding app checkout (CC_ONB_APP_SRC)")
+def test_fixture_names_the_app_commit_it_was_copied_from():
+    ref = _app_ref()
+    sha = subprocess.run(["git", "-C", str(APP_SRC), "rev-parse", f"{ref}^{{commit}}"],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    assert json.loads((FIXTURE / "SOURCE.json").read_text())["commit"] == sha, \
+        f"SOURCE.json is not the app at {ref}: python3 -m cc.lib.onb_fixture {APP_SRC} {ref}"
 
 
 @need_yaml
