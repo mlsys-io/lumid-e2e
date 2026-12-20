@@ -6,6 +6,7 @@ Write for an undergraduate: plain words, sentences of 20 words or fewer, no inte
 ## Files and actions
 - Files change through **git** (commit, push; a `cc/<topic>` branch for drafts). Never write files through Lumid tools.
 - Actions go through the **Lumid tools**: `workflow_run` (with `git_ref` for a draft), `run_get`, `experiment_get`, `measure`.
+- Claude Code drops a tool call that is silent for 300 s. Start a run with `wait_sec` of 240 or less, then check it with `run_get` until it ends.
 - `main` is live for the owner; a `vX.Y.Z` tag publishes. Bump `version` in `.xpcloud.yaml` with each tag.
 
 ## Layout (v2)

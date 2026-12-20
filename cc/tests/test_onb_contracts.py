@@ -159,12 +159,16 @@ def test_four_examples_are_four_stage_chains_ending_in_a_measurement():
 # ── the guide's `cli` lines, against #269's tools and prompts ─────────────────
 
 def _tool_call(cli: str):
-    """`tool key=value ...` -> (tool, args); None when the line is a git/shell/slash command."""
+    """`tool key=value ...` -> (tool, args); None when the line is a git/shell/slash command.
+
+    Only the first call counts: since onboarding v0.2.19 a run step reads "workflow_run ... wait_sec=240, then run_get
+    ref=run:...@latest every few minutes", and that second ref must not replace the first."""
     head = cli.split()[0]
     if head not in stub.TOOLS:
         return None
+    first = re.split(r",\s*then\b", cli, maxsplit=1)[0]
     args = {}
-    for k, v in re.findall(r'(\w+)=(\{[^}]*\}|"[^"]*"|\S+)', cli[len(head):]):
+    for k, v in re.findall(r'(\w+)=(\{[^}]*\}|"[^"]*"|[^\s,]+)', first[len(head):]):
         args[k] = json.loads(v) if v[:1] in '{"' else v
     return head, args
 

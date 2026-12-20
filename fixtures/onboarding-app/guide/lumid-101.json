@@ -92,7 +92,7 @@
       "run_succeeded": "solve_case"
      },
      "then": "You should now see four boxes light up in turn: one per stage of the loop.",
-     "cli": "workflow_run ref=workflow:onboarding/solve_case wait_sec=600"
+     "cli": "workflow_run ref=workflow:onboarding/solve_case wait_sec=240, then run_get ref=run:onboarding/solve_case@latest every few minutes until it ends"
     },
     {
      "id": "read-case-stages",
@@ -118,7 +118,7 @@
      "done_when": {
       "run_scored": "solve_case"
      },
-     "then": "You should now know which keypoints the answer missed.",
+     "then": "You should now see how many keypoints the answer covered. Their words stay with the grader, so no AI can copy them.",
      "cli": "run_get ref=workflow:onboarding/solve_case"
     },
     {
@@ -138,7 +138,7 @@
       "run_succeeded": "speed_up_polar"
      },
      "then": "A score of 0 is a real result here. The why says what went wrong.",
-     "cli": "workflow_run ref=workflow:onboarding/speed_up_polar args={\"effort\":\"quick\"} wait_sec=1800"
+     "cli": "workflow_run ref=workflow:onboarding/speed_up_polar args={\"effort\":\"quick\"} wait_sec=240, then run_get ref=run:onboarding/speed_up_polar@latest every few minutes until it ends"
     },
     {
      "id": "run-tweets",
@@ -154,7 +154,7 @@
       "run_succeeded": "tweet_signal"
      },
      "then": "You should now see Analyze: this app's grader asks Quant Research's backtester to replay the trade. Apps use each other's services.",
-     "cli": "workflow_run ref=workflow:onboarding/tweet_signal wait_sec=2400"
+     "cli": "workflow_run ref=workflow:onboarding/tweet_signal wait_sec=240, then run_get ref=run:onboarding/tweet_signal@latest every few minutes until it ends"
     },
     {
      "id": "services",
@@ -182,7 +182,7 @@
       "run_succeeded": "reaction_mechanism"
      },
      "then": "You should now see six checks, PA1 to PA6, in the score.",
-     "cli": "workflow_run ref=workflow:onboarding/reaction_mechanism wait_sec=3600"
+     "cli": "workflow_run ref=workflow:onboarding/reaction_mechanism wait_sec=240, then run_get ref=run:onboarding/reaction_mechanism@latest every few minutes until it ends"
     }
    ]
   },
@@ -233,7 +233,7 @@
       "draft_run": "my_case"
      },
      "then": "You should now see the run marked with its branch.",
-     "cli": "workflow_run ref=workflow:onboarding/my_case git_ref=cc/my-first-workflow wait_sec=600"
+     "cli": "workflow_run ref=workflow:onboarding/my_case git_ref=cc/my-first-workflow wait_sec=240, then run_get ref=run:onboarding/my_case@latest every few minutes until it ends"
     },
     {
      "id": "merge",
