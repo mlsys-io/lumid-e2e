@@ -14,7 +14,7 @@ jobs:
   playwright:
     # PR runs: chromium only, skip OAuth (already skipped), skip TC14.
     # Nightly: both browsers.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-lumid-e2e' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       BASE_URL: https://lum.id
@@ -70,7 +70,7 @@ jobs:
     # Off by default so the existing playwright job keeps green on runners
     # that can't reach the LQT gateway.
     if: vars.LUMID_E2E_LQT_GATEWAY_URL != ''
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-lumid-e2e' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     env:
       BASE_URL: https://lum.id
@@ -103,7 +103,7 @@ jobs:
   cli-lifecycle:
     # TC14 runs docker-in-docker. Nightly only, not on every PR.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-lumid-e2e' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     env:
       CI_E2E_DOCKER: "1"
@@ -145,7 +145,7 @@ jobs:
     # red playwright still gets its docs checked.
     needs: [playwright]
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-lumid-e2e' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     env:
       BASE_URL: https://lum.id
@@ -175,7 +175,7 @@ jobs:
     # (slow, docker-in-docker, mints PATs against prod). Needs a runner
     # with docker daemon available.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-lumid-e2e' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     # KNOWN RED, not gating (2026-09-28): the spec installs via
     # `curl lum.id/start | bash`, and /start 404s — the landing runs
@@ -250,7 +250,7 @@ jobs:
     # E2E_FRESH_REQUIRE=1 makes "cannot run" a failure, and assert-ran fails
     # the job unless >= 1 test passed and none skipped.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-lumid-e2e' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     concurrency:
       group: fresh-user-journey
@@ -323,7 +323,7 @@ jobs:
     # strategy it created, revokes the persona's tokens and deletes the
     # account; the sweep catches a crashed run's leftovers (> 90 min old).
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-lumid-e2e' || 'ubuntu-24.04' }}
     timeout-minutes: 75
     continue-on-error: true
     concurrency:
