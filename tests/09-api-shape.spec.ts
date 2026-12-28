@@ -97,6 +97,9 @@ test("@api-shape unauthenticated /api/v1/cluster/clusters returns 401 JSON", asy
 
 test("@api-shape unauthenticated /api/v1/qa-admin/competitions returns 401 JSON", async ({ request }) => {
 	const res = await request.get("https://lum.id/api/v1/qa-admin/competitions?page=1&page_size=1");
+	// QuantArena is switched off on purpose since 2026-12-23 (qa-backend at 0 replicas), so nginx has no
+	// upstream. Only that answer skips; once it is back, the 401 is checked again by itself.
+	test.skip([502, 503].includes(res.status()), "QuantArena is switched off");
 	expect(res.status()).toBe(401);
 	const body = await res.json();
 	expect(typeof body).toBe("object");
