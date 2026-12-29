@@ -1,0 +1,5 @@
+{
+  "check": {
+    "lists": "npm ci --no-audit --no-fund && npx playwright test --list"
+  }
+}
