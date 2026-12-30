@@ -24,9 +24,11 @@
 // is left for a human to authorize.
 import { chromium } from "playwright";
 import fs from "fs";
+import { checkToken } from "./ci/check-token.mjs";
 
 const PAT = fs.readFileSync(process.env.PAT_FILE
   || `${process.env.HOME}/.lumid/lumilake-demo.pat`, "utf8").trim();
+await checkToken(PAT);
 const OUT = process.env.OUTDIR || "/tmp/freshuser";
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -312,7 +314,7 @@ note("PLAIN USER — the UI elements the docs tell you to click");
   // first-run.md §"Mint a token" — the very first thing a new reader does.
   const page = await ctx.newPage();
   await page.goto("https://lum.id/studio/account/findata-sql", { waitUntil: "load", timeout: 60000 });
-  await settle(page, 4500);
+  await settle(page, 20000, (t) => /mint|credential|password|dsn/i.test(t));
   const txt = await mainText(page);
   await page.screenshot({ path: `${OUT}/findata-mint.png` }).catch(() => {});
   check("findata: the mint surface the doc links to actually offers a credential",

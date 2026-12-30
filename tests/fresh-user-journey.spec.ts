@@ -300,9 +300,9 @@ test.describe("10 — fresh-user journey, unaided, non-admin [long]", () => {
 			// ── §4 — read the strategy vocabulary (four tabs render) ─────────
 			await timed("app surface renders the four tabs", "§4", async () => {
 				await gotoRedirect(page, `/studio/a/${APP}`);
-				for (const tab of ["Strategies", "Workflows", "Experiments", "Proposals"]) {
+				for (const tab of ["Research", "Strategies", "Data", "Guide"]) {
 					await expect(
-						page.getByRole("link", { name: tab }).first(),
+						page.getByRole("link", { name: tab, exact: true }).first(),
 						`the ${tab} tab never rendered on the app surface`,
 					).toBeVisible({ timeout: 30_000 });
 				}
@@ -312,9 +312,12 @@ test.describe("10 — fresh-user journey, unaided, non-admin [long]", () => {
 			strategyName = `fresh_${Date.now().toString(36)}`;
 			await timed("submit strategy via the Deploy form", "§5", async () => {
 				await gotoRedirect(page, `/studio/a/${APP}/strategies`);
-				await page.getByLabel("Strategy Name").fill(strategyName);
-				await page.getByLabel("Strategy (raw .lqts or JSON)").fill(STRATEGY_SRC);
-				await page.getByRole("button", { name: "Deploy" }).click();
+				// The form is a dialog behind a button on the list (2026-11-25).
+				await page.getByRole("button", { name: "Deploy a strategy" }).first().click({ timeout: 60_000 });
+				const dialog = page.getByRole("alertdialog");
+				await dialog.getByLabel("Strategy name").fill(strategyName);
+				await dialog.getByLabel("Strategy (raw .lqts or JSON)").fill(STRATEGY_SRC);
+				await dialog.getByRole("button", { name: "Submit", exact: true }).click();
 				await expect(
 					page.getByText(/Queued send_strategy/i).first(),
 					"the Deploy form never confirmed the submission was queued",
@@ -457,8 +460,8 @@ test.describe("10 — fresh-user journey, unaided, non-admin [long]", () => {
 			// ── §8 — read the three-axis honesty table in the UI ─────────────
 			// The strategy detail surface renders the "Backtests for this strategy"
 			// section, whose prose names all three honesty axes (ui/strategy.yaml:
-			// "Presentable? is true only when prices, signals AND settlement are all
-			// real"). The Prices/Signals/Settlement COLUMNS only render once a
+			// "Real? is yes only when prices, signals and settlement were all
+			// recorded"). The Real?/Why COLUMNS only render once a
 			// backtest links back to the strategy (a run submitted with a pasted
 			// body carries no link back), so assert the section + prose render —
 			// the honesty table a reader is told to read — and the axes VALUES are
@@ -475,7 +478,7 @@ test.describe("10 — fresh-user journey, unaided, non-admin [long]", () => {
 					"the honesty table section never rendered on the strategy detail",
 				).toBeVisible({ timeout: 60_000 });
 				await expect(
-					page.getByText(/prices, signals AND settlement are all real/i).first(),
+					page.getByText(/prices, signals and settlement were all recorded/i).first(),
 					"the honesty prose naming all three axes never rendered",
 				).toBeVisible({ timeout: 30_000 });
 			});

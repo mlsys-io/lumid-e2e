@@ -9,9 +9,11 @@
 // sentence to rewrite rather than just "missing".
 import { chromium } from "playwright";
 import fs from "fs";
+import { checkToken } from "./ci/check-token.mjs";
 
 const PAT = fs.readFileSync(process.env.PAT_FILE
   || `${process.env.HOME}/.lumid/lumilake-demo.pat`, "utf8").trim();
+await checkToken(PAT);
 const OUT = process.env.OUTDIR || "/tmp/freshuser";
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -122,22 +124,23 @@ note('first-run L480 — "Open **Experiments → kol_alpha** for the arms"');
   await page.close();
 }
 
-// ─── MBB Consultant: tabs Research / Work / Workflows / Experiments / Guide ───
+// ─── MBB Consultant: tabs Research / Guide (Work, Workflows and Experiments left the strip) ───
 note("mbb — top-strip tabs and the Work surface");
 {
   const { page, errs } = await open("/studio/apps/mbb-consultant", 9000, /Case eval/i);
   await page.screenshot({ path: `${OUT}/mbb.png`, fullPage: true }).catch(() => {});
-  const WANT = ["Research", "Work", "Workflows", "Experiments", "Guide"];
+  const WANT = ["Research", "Guide"];
   const tabs = await tabsOf(page, WANT);
   console.log(`      live tabs: ${JSON.stringify(tabs)}`);
-  check("mbb tabs are Research/Work/Workflows/Experiments/Guide", WANT.every((t) => tabs.includes(t)),
+  check("mbb tabs are Research/Guide", WANT.every((t) => tabs.includes(t)),
     `live tabs ${JSON.stringify(tabs)}`);
   check("mbb: no uncaught page errors", errs.length === 0, errs[0] || "");
   await page.close();
 }
 {
   const { page, txt, errs } = await open("/studio/apps/mbb-consultant", 9000, /Case eval/i);
-  for (const row of ["Interview", "Case eval"]) {
+  // "Interview turn" is a helper now, which the app keeps off the map.
+  for (const row of ["Screen a harness version", "Case eval"]) {
     check(`mbb workflow "${row}" is listed on the Research space`, new RegExp(row, "i").test(txt),
       `main=${JSON.stringify(txt.slice(0, 160))}`);
   }
