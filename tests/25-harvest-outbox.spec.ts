@@ -95,20 +95,44 @@ test.describe("25 — harvest_outbox reconciliation", () => {
 
   test("the loop is REGISTERED with the scheduler, not just runnable", async () => {
     // Distinct failure from the above: the verb can work perfectly while cron
-    // never fires it. identity exposes the scheduler's view; a loop that is
-    // errored or unregistered silently stops reconciling and nothing else in
-    // this suite would notice.
-    const r = await api.get("/api/v1/me/loops", { headers: { Authorization: `Bearer ${tok}` } });
-    expect(r.ok(), `/me/loops ${r.status()}`).toBeTruthy();
+    // never fires it. A loop that is unregistered or failing silently stops
+    // reconciling and nothing else in this suite would notice.
+    //
+    // NB the endpoint is /me/loops/HEALTH, and it is NOT tenant-scoped: its
+    // handler delegates straight to AdminLoops for any authenticated caller
+    // ("P0 single-tenant" — a premise that expired when the cohort landed).
+    // So it returns one harvest_outbox row per tenant. We therefore assert on
+    // the FLEET: the loop is known to the scheduler, and at least one instance
+    // is actually succeeding. Asserting "all ok" would fail on freshly
+    // installed tenants that have legitimately never run yet.
+    const r = await api.get("/api/v1/me/loops/health", {
+      headers: { Authorization: `Bearer ${tok}` },
+    });
+    expect(r.ok(), `/me/loops/health ${r.status()}`).toBeTruthy();
     const body = await r.json();
     const all: any[] = body?.data?.loops ?? body?.loops ?? [];
-    const h = all.filter((l) => (l?.loop ?? l?.name) === "harvest_outbox");
+    const h = all.filter(
+      (l) => l?.app === APP && (l?.loop ?? l?.name) === "harvest_outbox",
+    );
 
     expect(h.length, "harvest_outbox is not known to the scheduler at all").toBeGreaterThan(0);
-    const bad = h.filter((l) => l?.errored === true || l?.registered === false);
+
+    // `status` is one of ok | failing | never. At least one must be ok --
+    // that is the difference between "cron fires it" and the months-long
+    // silent-failure state this spec exists to catch.
+    const okRows = h.filter((l) => l?.status === "ok" && l?.last_ok === true);
     expect(
-      bad.length,
-      `harvest_outbox is present but not schedulable: ${JSON.stringify(bad[0] ?? {}).slice(0, 200)}`,
+      okRows.length,
+      `no harvest_outbox instance is healthy: ${JSON.stringify(
+        h.map((l) => ({ status: l?.status, fails: l?.consecutive_failures })).slice(0, 6),
+      )}`,
+    ).toBeGreaterThan(0);
+
+    // And none may be stuck in a repeated-failure loop.
+    const wedged = h.filter((l) => Number(l?.consecutive_failures ?? 0) >= 3);
+    expect(
+      wedged.length,
+      `harvest_outbox wedged on repeated failures: ${JSON.stringify(wedged[0] ?? {}).slice(0, 200)}`,
     ).toBe(0);
   });
 });

@@ -14,7 +14,7 @@ dotenv.config({ path: ".env", override: false });
 const BASE_URL = process.env.BASE_URL || "https://lum.id";
 
 // Workers normally stay at 1 because the auth specs share the OTP
-// mailbox + the admin seed user. The long auto-quant spec opts into
+// mailbox + the admin seed user. A long spec may opt into
 // parallel-mode via `test.describe.configure({ mode: 'parallel' })`,
 // and CI_E2E_LONG=1 lifts the global worker cap to match. Default
 // (5) matches the plan; override via CI_E2E_LONG_USERS.
