@@ -18,10 +18,15 @@
 //                                    with <prefix> and are older than min_age_min
 //                                    (default 60) — what a crashed run leaves.
 //
+//   doc-reader                       create a throwaway role=user account with the
+//                                    apps the docs name, and write its sign-in token
+//                                    to $PAT_FILE (needs E2E_INVITATION_CODE).
+//   drop-reader                      delete that account.
+//
 // The admin credential is E2E_ADMIN_PAT: an ADMIN (not super_admin) account's
 // PAT. It is never printed. Nothing here needs cluster access.
 
-import { appendFileSync, readFileSync, existsSync } from "node:fs";
+import { appendFileSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 
 const BASE = process.env.BASE_URL || "https://lum.id";
 const PAT = (process.env.E2E_ADMIN_PAT || "").trim();
@@ -110,6 +115,80 @@ async function sweep(prefix, minAgeMin) {
 	console.log(`sweep ${prefix}*: ${deleted}/${users.length} stale account(s) deleted`);
 }
 
+// The apps the documentation checks open, by full name: a bare name installs nothing.
+const DOC_APPS = ["quant-research", "mbb-consultant"];
+const APP_OWNER = "a3f48236-ffe9-4fb9-9548-6e044d5cd9c7";
+const pause = (ms) => new Promise((res) => setTimeout(res, ms));
+
+/** One call as the new account (or as nobody). Never prints a request or a token. */
+async function call(method, path, body, token) {
+	const r = await fetch(`${BASE}${path}`, {
+		method,
+		headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+		body: body ? JSON.stringify(body) : undefined,
+		signal: AbortSignal.timeout(30_000),
+	});
+	const json = await r.json().catch(() => null);
+	return { ok: r.ok, status: r.status, data: json?.data };
+}
+
+// Only inside Actions, which swallows the line; anywhere else it would print the value.
+const mask = (v) => process.env.GITHUB_ACTIONS && console.log(`::add-mask::${v}`);
+
+async function docReader() {
+	const file = process.env.PAT_FILE;
+	const invite = process.env.E2E_INVITATION_CODE;
+	if (!file || !invite) die("doc-reader needs PAT_FILE and E2E_INVITATION_CODE");
+	const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+	const email = `lumid-e2e-doc-${id}@yao.lu`;
+	const password = `Doc-${crypto.randomUUID()}!`;
+	mask(password);
+	exportEnv("DOC_READER_EMAIL", email);
+
+	const sent = await call("POST", "/api/v1/send-verification-code", { email });
+	if (!sent.ok) die(`could not request a sign-up code: HTTP ${sent.status}`);
+	let code = "";
+	for (let i = 0; i < 30 && !code; i++) {
+		const r = await api("GET", `/api/v1/admin/e2e/signup-otp?email=${encodeURIComponent(email)}`);
+		if (!r.ok) die(`could not read the sign-up code: HTTP ${r.status}`);
+		code = r.json?.data?.code || "";
+		if (!code) await pause(1_000);
+	}
+	const reg = await call("POST", "/api/v1/register", {
+		email, password, name: `e2e-doc-${id}`, verification_code: code, invitation_code: invite,
+	});
+	if (!reg.ok) die(`sign-up failed: HTTP ${reg.status}`);
+	const login = await call("POST", "/api/v1/login", { email, password });
+	const token = login.data?.token;
+	if (!token) die(`sign-in failed: HTTP ${login.status}`);
+	mask(token);
+
+	for (const name of DOC_APPS) {
+		const r = await call("POST", "/api/v1/me/apps", { slug: `${APP_OWNER}/${name}`, runtime: "local" }, token);
+		if (!r.ok && r.status !== 409) die(`could not add ${name}: HTTP ${r.status}`);
+	}
+	let waiting = DOC_APPS;
+	for (let i = 0; i < 60 && waiting.length; i++) {
+		await pause(3_000);
+		const r = await call("GET", "/api/v1/me/apps", null, token);
+		const ready = new Set((r.data?.apps || []).filter((x) => x.status === "ready").map((x) => x.name));
+		waiting = DOC_APPS.filter((n) => !ready.has(n));
+	}
+	if (waiting.length) die(`not ready after 3 minutes: ${waiting.join(", ")}`);
+	writeFileSync(file, token, { mode: 0o600 });
+	console.log(`reader ${email} is ready with ${DOC_APPS.join(", ")}`);
+}
+
+async function dropReader() {
+	const email = process.env.DOC_READER_EMAIL || "";
+	if (!/^lumid-e2e-doc-[a-z0-9]+@yao\.lu$/.test(email)) return console.log("no reader account to delete");
+	const r = await api("GET", `/api/v1/admin/users?q=${encodeURIComponent(email)}&role=user&page_size=5`);
+	const u = (r.json?.data?.users || []).find((x) => String(x.email).toLowerCase() === email && x.role === "user");
+	if (!u) return console.log("the reader account does not exist");
+	const d = await api("DELETE", `/api/v1/admin/users/${u.id}`);
+	console.log(d.ok ? "reader account deleted" : `::warning::could not delete ${email}: HTTP ${d.status}`);
+}
+
 const [cmd, a, b] = process.argv.slice(2);
 switch (cmd) {
 	case "mint-invite":
@@ -120,6 +199,12 @@ switch (cmd) {
 		break;
 	case "assert-ran":
 		assertRan(a, b);
+		break;
+	case "doc-reader":
+		await docReader();
+		break;
+	case "drop-reader":
+		await dropReader();
 		break;
 	case "sweep":
 		await sweep(a, b);

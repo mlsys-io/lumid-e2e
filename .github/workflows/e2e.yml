@@ -162,12 +162,24 @@ jobs:
       - run: npm ci
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
-      - name: Write non-admin PAT
-        run: printf '%s' "${{ secrets.DOC_E2E_PAT }}" > "$PAT_FILE"
+      # The reader is a throwaway account made for this run. It used to be a
+      # personal token stored as a secret, which expired after 90 days and left
+      # this job cancelled every night from 2026-12-26.
+      - name: Mint invitation code for this run
+        run: node ci/fresh-user-ci.mjs mint-invite "e2e:doc-harnesses run ${{ github.run_id }}" 1
+      - name: Create the reader account
+        run: node ci/fresh-user-ci.mjs doc-reader
       - name: Run docs-fresh-user harness
         run: node docs-fresh-user-e2e.mjs
       - name: Run docs-ui-claims harness
+        if: ${{ !cancelled() }}
         run: node docs-ui-claims-e2e.mjs
+      - name: Delete the reader account and revoke the invitation code
+        if: ${{ always() }}
+        run: |
+          node ci/fresh-user-ci.mjs drop-reader || true
+          node ci/fresh-user-ci.mjs revoke-invite || true
+          node ci/fresh-user-ci.mjs sweep lumid-e2e-doc- 60 || true
 
   fresh-user-auto-quant:
     # Long auto-quant e2e — 5 parallel fresh users, each installs the

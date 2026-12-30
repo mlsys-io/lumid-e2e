@@ -9,9 +9,11 @@
 // sentence to rewrite rather than just "missing".
 import { chromium } from "playwright";
 import fs from "fs";
+import { checkToken } from "./ci/check-token.mjs";
 
 const PAT = fs.readFileSync(process.env.PAT_FILE
   || `${process.env.HOME}/.lumid/lumilake-demo.pat`, "utf8").trim();
+await checkToken(PAT);
 const OUT = process.env.OUTDIR || "/tmp/freshuser";
 fs.mkdirSync(OUT, { recursive: true });
 

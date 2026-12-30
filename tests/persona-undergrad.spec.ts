@@ -356,12 +356,12 @@ interface BtRow {
 	[col: string]: string;
 }
 
-/** Rows of the table whose header carries "Presentable?" (the honesty table). */
+/** Rows of the table whose header carries "Real?" (the honesty table; "Presentable?" until 2026-09-29). */
 async function honestyRows(page: Page): Promise<BtRow[]> {
 	return page
 		.locator("table")
 		.evaluateAll((tables) => {
-			const t = tables.find((x) => /Presentable\?/.test(x.querySelector("thead")?.textContent ?? ""));
+			const t = tables.find((x) => /Real\?/.test(x.querySelector("thead")?.textContent ?? ""));
 			if (!t) return [];
 			const heads = [...t.querySelectorAll("thead th")].map((h) => (h.textContent ?? "").trim());
 			return [...t.querySelectorAll("tbody tr")].map((tr) => {
@@ -377,7 +377,7 @@ async function honestyRows(page: Page): Promise<BtRow[]> {
 const filled = (v: string | undefined) => !!v && v !== "—" && v !== "-";
 
 function resultRow(rows: BtRow[]): BtRow | undefined {
-	return rows.find((r) => !/queued|running|submitted/i.test(r.Status ?? "") && filled(r.Prices));
+	return rows.find((r) => !/queued|running|submitted/i.test(r.Status ?? "") && filled(r["Real?"]));
 }
 
 // ── the walk ──────────────────────────────────────────────────────────────
@@ -507,6 +507,10 @@ test.describe("persona — undergrad quant-research journey J1–J9 [measurement
 				"J2",
 				"Choose (Marketplace → Add to my account)",
 				async (m) => {
+					// A new account lands on the welcome page, which has no menu; a reader
+					// who came for quant research takes its "skip to Studio" link.
+					const skip = p.getByRole("link", { name: /skip to Studio/i }).or(p.getByRole("button", { name: /skip to Studio/i })).first();
+					if (await waitVisible(skip, 8_000)) await m.click(skip);
 					const mk = p.getByRole("link", { name: /^Marketplace$/ }).first();
 					await m.click(mk, { measure: true });
 					const search = p.locator('input[type="search"]').first();
@@ -752,23 +756,23 @@ test.describe("persona — undergrad quant-research journey J1–J9 [measurement
 					m.details.seconds_to_result = result ? Math.round((Date.now() - tSubmit) / 1000) : null;
 					m.details.rows_seen = rows.length;
 					if (result) {
-						await m.measure(p.locator("table").filter({ hasText: "Presentable?" }).locator("tbody tr").filter({ hasText: result.Prices }).first());
+						await m.measure(p.locator("table").filter({ hasText: "Real?" }).locator("tbody tr").filter({ hasText: result.Why || result["Real?"] }).first());
 						m.survives = await survivesReload(p, () => p.getByText("Backtests for this strategy"));
 					}
-					const axes = result
-						? { prices: result.Prices, signals: result.Signals, settlement: result.Settlement }
-						: null;
-					m.details.axes = axes;
+					// Six columns since 2026-09-29: one Real? answer and its Why; the
+					// three axes themselves are on the run's own page.
+					const real = result?.["Real?"];
+					m.details.real = real ?? null;
+					m.details.why_text = result?.Why ?? null;
 					m.details.instrument = result?.Instrument ?? null;
-					const allStated = !!axes && filled(axes.prices) && filled(axes.signals) && filled(axes.settlement);
-					const ok = !!result && allStated;
+					const ok = !!result && filled(result.Why);
 					return {
 						ok,
 						why: ok
-							? `result on the strategy page in ${m.details.seconds_to_result}s: prices=${axes!.prices} signals=${axes!.signals} settlement=${axes!.settlement}`
+							? `result on the strategy page in ${m.details.seconds_to_result}s: real=${real}`
 							: !result
 								? `no result on the strategy page within ${Math.round(BT_POLL_MS / 60000)} min (${polls} poll clicks)`
-								: "result row does not state all three axes",
+								: "result row does not say why it is or is not real",
 					};
 				},
 				need(v1, "no strategy was registered in J4"),
@@ -780,7 +784,7 @@ test.describe("persona — undergrad quant-research journey J1–J9 [measurement
 				"J6",
 				"Judge (is the result any good?)",
 				async (m) => {
-					const presentable = result!["Presentable?"];
+					const presentable = result!["Real?"];
 					const why = result!.Why;
 					const hasPresentable = filled(presentable);
 					const hasWhy = filled(why);
@@ -788,17 +792,17 @@ test.describe("persona — undergrad quant-research journey J1–J9 [measurement
 					m.details = {
 						presentable,
 						why_text: why,
-						pnl_real: result!["PnL (REAL)"],
-						filled_lots: result!["Filled lots"],
+						pnl_ticks: result!["PnL (ticks)"],
+						actions: result!["Actions"],
 						why_speaks_to_performance: quality,
 					};
-					m.survives = await survivesReload(p, () => p.getByText("Presentable?"));
+					m.survives = await survivesReload(p, () => p.getByText("Real?"));
 					const ok = hasPresentable && hasWhy;
 					return {
 						ok,
 						why: ok
-							? `Presentable?=${presentable}; Why: "${(why ?? "").slice(0, 120)}"${quality ? "" : " (says whether the data was real, not whether the result is good)"}`
-							: `Presentable?/Why not populated for this run (${presentable || "—"} / ${why || "—"})`,
+							? `Real?=${presentable}; Why: "${(why ?? "").slice(0, 120)}"${quality ? "" : " (says whether the data was real, not whether the result is good)"}`
+							: `Real?/Why not populated for this run (${presentable || "—"} / ${why || "—"})`,
 					};
 				},
 				need(result, "no backtest result (J5)"),
@@ -871,11 +875,11 @@ test.describe("persona — undergrad quant-research journey J1–J9 [measurement
 			await runStage(
 				p,
 				"J8",
-				"Watch runs (Workflows → Backtest → latest run → step output)",
+				"Watch runs (Research → Backtest → latest run → step output)",
 				async (m) => {
 					await p.goto(`/studio/apps/${APP}?surface=strategies`, { waitUntil: "load" });
 					await p.waitForTimeout(3_000);
-					await m.click(p.getByRole("link", { name: /^Workflows$/ }).first(), { measure: true });
+					await m.click(p.getByRole("link", { name: /^Research$/ }).first(), { measure: true });
 					// The workflow row is a link since the run pages (lumid-ui v0.5.485),
 					// a button before.
 					const bt = p.getByRole("link", { name: /^Backtest(?! poll)\b/ }).or(p.getByRole("button", { name: /^Backtest(?! poll)\b/ })).first();
