@@ -514,10 +514,15 @@ test.describe("persona — undergrad quant-research journey J1–J9 [measurement
 					const mk = p.getByRole("link", { name: /^Marketplace$/ }).first();
 					await m.click(mk, { measure: true });
 					const search = p.locator('input[type="search"]').first();
-					await search.waitFor({ state: "visible", timeout: 30_000 });
-					await m.click(search);
-					await search.fill("quant");
 					const addBtn = p.getByRole("button", { name: "Add to my account" });
+					await addBtn.first().waitFor({ state: "visible", timeout: 30_000 });
+					// The Marketplace shows its search box only when there is a lot to search.
+					const hasSearch = await search.isVisible();
+					m.details.has_search = hasSearch;
+					if (hasSearch) {
+						await m.click(search);
+						await search.fill("quant");
+					}
 					// The result list re-renders as the search applies; wait until the
 					// number of offered cards holds still for 3 s.
 					let prev = -1;

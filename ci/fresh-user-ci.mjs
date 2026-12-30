@@ -175,6 +175,18 @@ async function docReader() {
 		waiting = DOC_APPS.filter((n) => !ready.has(n));
 	}
 	if (waiting.length) die(`not ready after 3 minutes: ${waiting.join(", ")}`);
+	// One strategy of its own: the docs name the actions on a strategy's row, and a new account has none.
+	const name = `doc_reader_${id}`;
+	const strategy = `strategy ${name} {\n  params { threshold: 0.6, size_lots: 1 }\n  when signal("mom_30m") > params.threshold {\n    buy params.size_lots lots @ mid\n  }\n}`;
+	const sentIn = await call("POST", "/api/v1/me/agents/quant-research/workflows/send_strategy/run", { args: { name, strategy } }, token);
+	if (!sentIn.ok) die(`could not deploy the reader's strategy: HTTP ${sentIn.status}`);
+	let isThere = false;
+	for (let i = 0; i < 36 && !isThere; i++) {
+		await pause(5_000);
+		const r = await call("GET", "/api/v1/me/strategies", null, token);
+		isThere = (r.data?.strategies || []).some((x) => x.name === name && x.program_hash);
+	}
+	if (!isThere) die("the reader's strategy did not compile within 3 minutes");
 	writeFileSync(file, token, { mode: 0o600 });
 	console.log(`reader ${email} is ready with ${DOC_APPS.join(", ")}`);
 }
